@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import errno
 import platform
 import json
 import os
 import socket
+import stat
 import tempfile
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
@@ -519,18 +521,21 @@ class IpcTransportDeclaration(TransportDeclaration):
     @classmethod
     def endpoint_is_stale(cls, port: int, config: ZMQConfig) -> bool:
         socket_path = cls.socket_path(port, config)
-        if socket_path is None or not socket_path.exists():
+        if socket_path is None:
             return False
         try:
-            import psutil
-
-            connections = psutil.net_connections(kind="unix")
-        except (ImportError, OSError):
+            mode = socket_path.lstat().st_mode
+        except OSError:
             return False
-        except psutil.Error:
+        if not stat.S_ISSOCK(mode) or not hasattr(socket, "AF_UNIX"):
             return False
-        path = str(socket_path)
-        return all(connection.laddr != path for connection in connections)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+            probe.settimeout(0.1)
+            try:
+                err = probe.connect_ex(str(socket_path))
+            except OSError:
+                return False
+        return err == errno.ECONNREFUSED
 
     @classmethod
     def startup_lock_path(

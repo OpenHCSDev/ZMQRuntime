@@ -17,7 +17,7 @@ def serve_forever(server, poll_interval: float = 0.01, handle_signals: bool = Tr
         on_shutdown: Optional callback invoked after server stops
     """
     def _signal_handler(sig, frame):
-        server.stop()
+        server.request_shutdown()
 
     if handle_signals:
         signal.signal(signal.SIGINT, _signal_handler)
@@ -30,7 +30,7 @@ def serve_forever(server, poll_interval: float = 0.01, handle_signals: bool = Tr
             server.process_messages()
             time.sleep(poll_interval)
     except KeyboardInterrupt:
-        server.stop()
+        server.request_shutdown()
     finally:
         server.stop()
         if on_shutdown:

@@ -679,29 +679,43 @@ class _EndpointShutdownOperation:
 
         # Reserve part of this SAME deadline for process-owner escalation.
         grace_end = time.monotonic() + self.deadline.remaining_seconds_or_zero() / 2
+        wait_for_child_exit = (
+            self.process_identity is not None
+            and not self.process_identity.is_current()
+            and self.target.transport_mode.declaration.endpoint_is_local(
+                self.target.host, self.target.port
+            )
+        )
+        endpoint_unresponsive = False
         while time.monotonic() < grace_end:
             if self._process_exited() is True:
                 break
             remaining = self.deadline.remaining_seconds_or_zero()
             if remaining <= 0:
                 break
-            pong = self.target.ping(
-                self.config,
-                timeout_ms=min(100, max(1, int(remaining * 1000))),
-            )
-            if pong is None:
-                break
-            if self.process_identity is not None and pong.process_identity != self.process_identity:
-                # A shutdown request may already have arrived at the original
-                # child. Retain that disposition, but never signal a successor.
-                return EndpointShutdownResult(
-                    succeeded=False,
-                    endpoint_terminated=False,
-                    process_identity=self.process_identity,
-                    process_exited=self._process_exited(),
-                    request_attempted=self.request_attempted,
-                    acknowledged=self.acknowledged,
+            if not endpoint_unresponsive:
+                pong = self.target.ping(
+                    self.config,
+                    timeout_ms=min(100, max(1, int(remaining * 1000))),
                 )
+                if pong is None:
+                    if not wait_for_child_exit:
+                        break
+                    endpoint_unresponsive = True
+                elif (
+                    self.process_identity is not None
+                    and pong.process_identity != self.process_identity
+                ):
+                    # A shutdown request may already have arrived at the original
+                    # child. Retain that disposition, but never signal a successor.
+                    return EndpointShutdownResult(
+                        succeeded=False,
+                        endpoint_terminated=False,
+                        process_identity=self.process_identity,
+                        process_exited=self._process_exited(),
+                        request_attempted=self.request_attempted,
+                        acknowledged=self.acknowledged,
+                    )
             time.sleep(min(0.05, self.deadline.remaining_seconds_or_zero()))
 
         exited = self._process_exited()
