@@ -136,14 +136,14 @@ class ExecutionWaitResult(ExecutionResponseWireFields[str]):
             record is None
             or self.execution_id != expected_execution_id
             or record.execution_id != self.execution_id
-            or record.status != ExecutionStatus.COMPLETE.value
+            or not ExecutionStatus.is_complete_wire(record.status)
         ):
             raise RuntimeError(f"{context} has no matching completed execution record")
         return record
 
     @property
     def complete(self) -> bool:
-        return self.status == ExecutionStatus.COMPLETE.value
+        return ExecutionStatus.is_complete_wire(self.status)
 
     def require_complete(self, context: str) -> None:
         if self.complete:

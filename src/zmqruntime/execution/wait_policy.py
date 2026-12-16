@@ -66,38 +66,17 @@ class ExecutionWaiter:
                     execution_id
                 )
 
-                if snapshot.status is ResponseType.OK and snapshot.execution is not None:
+                if snapshot.status.is_ok and snapshot.execution is not None:
                     record = snapshot.execution
-                    if record.status == ExecutionStatus.COMPLETE.value:
-                        result = {
-                            MessageFields.STATUS: ExecutionStatus.COMPLETE.value,
-                            MessageFields.EXECUTION_ID: execution_id,
-                            MessageFields.EXECUTION: status_response[MessageFields.EXECUTION],
-                        }
-                        if record.results_summary is None:
-                            result["results"] = {}
-                        else:
-                            result["results"] = dict(record.results_summary)
-                        return result
-                    if record.status == ExecutionStatus.FAILED.value:
-                        result = {
-                            MessageFields.STATUS: ExecutionStatus.FAILED.value,
-                            MessageFields.EXECUTION_ID: execution_id,
-                            MessageFields.EXECUTION: status_response[MessageFields.EXECUTION],
-                        }
-                        if record.error is not None:
-                            result[MessageFields.MESSAGE] = record.error
-                        return result
-                    if record.status == ExecutionStatus.CANCELLED.value:
-                        return {
-                            MessageFields.STATUS: ExecutionStatus.CANCELLED.value,
-                            MessageFields.EXECUTION_ID: execution_id,
-                            MessageFields.EXECUTION: status_response[MessageFields.EXECUTION],
-                            MessageFields.MESSAGE: "Execution was cancelled",
-                        }
+                    wait_result = ExecutionStatus(record.status).wait_result(
+                        record,
+                        status_response[MessageFields.EXECUTION],
+                    )
+                    if wait_result is not None:
+                        return wait_result
 
-                if snapshot.status is ResponseType.ERROR:
-                    result = {
+                if snapshot.status.is_error:
+                    result: dict[str, WireValue] = {
                         MessageFields.STATUS: ResponseType.ERROR.value,
                         MessageFields.EXECUTION_ID: execution_id,
                     }

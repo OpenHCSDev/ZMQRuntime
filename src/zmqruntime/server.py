@@ -85,8 +85,6 @@ class ZMQServer(ABC):
         config: ZMQConfig | None = None,
         application: EndpointApplication | None = None,
     ):
-        import zmq
-
         self.config = config or ZMQConfig()
         self.transport_mode = resolve_transport_mode(transport_mode)
         self.endpoint = TransportEndpoint(
