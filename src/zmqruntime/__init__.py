@@ -99,7 +99,6 @@ __all__ = (
                 "BackgroundProcessPlatform",
             ),
             ".progress": (
-                "EventRegistryABC",
                 "EventRegistryMutation",
                 "EventRegistryMutationKind",
                 "GenericAxisProjection",

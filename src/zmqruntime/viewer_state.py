@@ -455,48 +455,6 @@ class ViewerStateManager:
             except Exception as e:
                 logger.warning("State callback failed: %s", e)
 
-    def get_stats(self) -> Dict[str, Any]:
-        """Get statistics about managed viewers."""
-        with self._lock:
-            instances = list(self._viewers.values())
-
-        state_counts = {}
-        for instance in instances:
-            state_counts[instance.state.name] = state_counts.get(instance.state.name, 0) + 1
-
-        return {
-            "total_viewers": len(instances),
-            "by_state": state_counts,
-            "viewers": [
-                {
-                    "type": i.viewer_type,
-                    "port": i.port,
-                    "state": i.state.name,
-                    "queued_images": i.queued_images,
-                    "processed_images": i.processed_images,
-                    "created_at": i.created_at,
-                    "last_used": i.last_used,
-                    "is_healthy": i.is_healthy,
-                }
-                for i in instances
-            ],
-        }
-
-    def cleanup_stale_viewers(self, max_idle_seconds: float = 3600) -> int:
-        """Remove viewers that haven't been used recently."""
-        now = time.time()
-        to_remove = []
-
-        with self._lock:
-            for key, instance in list(self._viewers.items()):
-                if now - instance.last_used > max_idle_seconds:
-                    to_remove.append(key)
-
-            for key in to_remove:
-                self._remove_viewer_locked(key)
-
-        return len(to_remove)
-
 
 # Convenience function for common use case
 def get_or_create_viewer(

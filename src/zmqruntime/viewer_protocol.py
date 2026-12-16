@@ -710,11 +710,6 @@ class ViewerAckPolicy:
     viewer_name: str
     timeout_ms: int
 
-    def apply_socket_options(self, socket: zmq.Socket) -> None:
-        socket.setsockopt(zmq.LINGER, 0)
-        socket.setsockopt(zmq.SNDTIMEO, self.timeout_ms)
-        socket.setsockopt(zmq.RCVTIMEO, self.timeout_ms)
-
     def receive(
         self,
         socket: zmq.Socket,

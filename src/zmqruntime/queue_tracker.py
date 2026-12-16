@@ -139,21 +139,6 @@ class QueueTracker:
                     return True
             return False
 
-    def get_stuck_images(self) -> list:
-        """Get list of stuck image IDs (pending longer than timeout).
-
-        Returns:
-            List of (image_id, elapsed_seconds) tuples
-        """
-        with self._lock:
-            now = time.time()
-            stuck = []
-            for image_id, sent_time in self._pending.items():
-                elapsed = now - sent_time
-                if elapsed > self.timeout_seconds:
-                    stuck.append((image_id, elapsed))
-            return stuck
-
     def clear(self):
         """Clear all tracking data (e.g., when viewer is closed)."""
         with self._lock:
@@ -251,15 +236,6 @@ class GlobalQueueTrackerRegistry:
             if viewer_port in self._trackers:
                 del self._trackers[viewer_port]
                 logger.info(f"Removed queue tracker for viewer on port {viewer_port}")
-
-    def get_all_trackers(self) -> Dict[int, QueueTracker]:
-        """Get all active trackers.
-
-        Returns:
-            Dict of {viewer_port: QueueTracker}
-        """
-        with self._registry_lock:
-            return dict(self._trackers)
 
     def clear_all(self):
         """Clear all trackers (e.g., on shutdown)."""
