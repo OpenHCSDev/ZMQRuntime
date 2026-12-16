@@ -21,9 +21,9 @@ import portalocker
 import zmq
 from metaclass_registry import AutoRegisterMeta
 
-from .config import TransportMode, ZMQConfig
-from .timeouts import OperationCancellation, OperationDeadline
-from .messages import ProcessIdentity
+from zmqruntime.config import TransportMode, ZMQConfig
+from zmqruntime.messages import ProcessIdentity
+from zmqruntime.timeouts import OperationCancellation, OperationDeadline
 
 # Startup lock handles this process holds, by lock path. Windows locks are
 # mandatory, so the owner record inside a held lock file is readable and
@@ -41,9 +41,36 @@ class TransportDeclaration(ABC, metaclass=AutoRegisterMeta):
     default_priority: ClassVar[int]
 
     @classmethod
-    @abstractmethod
-    def bind_ack_socket(cls, endpoint_socket, host, port, config, incarnation, cancellation) -> str:
+    def bind_ack_socket(
+        cls,
+        endpoint_socket: zmq.Socket,
+        host: str,
+        port: int,
+        config: ZMQConfig,
+        incarnation: str,
+        cancellation: OperationCancellation,
+    ) -> str:
         """Bind one producer destination and return its connectable wire URL."""
+        with cls._ack_bind_context(host, port, config, incarnation, cancellation) as (
+            advertised_host,
+            bind_config,
+        ):
+            resolved = cls.bind_socket(endpoint_socket, host, port, bind_config)
+        return cls.endpoint_url(resolved, advertised_host, bind_config)
+
+    @classmethod
+    @contextmanager
+    def _ack_bind_context(
+        cls,
+        host: str,
+        port: int,
+        config: ZMQConfig,
+        incarnation: str,
+        cancellation: OperationCancellation,
+    ) -> Iterator[tuple[str, ZMQConfig]]:
+        """Yield the advertised host and effective config while holding any bind lock."""
+        del port, incarnation, cancellation
+        yield ("127.0.0.1" if host == "*" else host), config
 
     @classmethod
     def cleanup_ack_socket(cls, url: str) -> None:
@@ -270,12 +297,6 @@ class TcpTransportDeclaration(TransportDeclaration):
     default_priority = 1
 
     @classmethod
-    def bind_ack_socket(cls, endpoint_socket, host, port, config, incarnation, cancellation) -> str:
-        del incarnation, cancellation
-        resolved = cls.bind_socket(endpoint_socket, host, port, config)
-        return cls.endpoint_url(resolved, "127.0.0.1" if host == "*" else host, config)
-
-    @classmethod
     def is_supported(cls) -> bool:
         return True
 
@@ -419,7 +440,7 @@ class TcpTransportDeclaration(TransportDeclaration):
         Another process can still bind the pair before the caller does. The
         client's launch check then refuses that server instead of using it.
         """
-        from .transport import DataControlPortPairAuthority
+        from zmqruntime.transport import DataControlPortPairAuthority
 
         pair = DataControlPortPairAuthority.acquire(config, transport_mode=cls.mode)
         yield replace(config, default_port=pair.data_port)
@@ -432,7 +453,15 @@ class IpcTransportDeclaration(TransportDeclaration):
     default_priority = 0
 
     @classmethod
-    def bind_ack_socket(cls, endpoint_socket, host, port, config, incarnation, cancellation) -> str:
+    @contextmanager
+    def _ack_bind_context(
+        cls,
+        host: str,
+        port: int,
+        config: ZMQConfig,
+        incarnation: str,
+        cancellation: OperationCancellation,
+    ) -> Iterator[tuple[str, ZMQConfig]]:
         if port == 0:
             config = replace(config, ipc_socket_prefix=f"{config.ipc_socket_prefix}-{incarnation}")
         # Reuse the process-shared lock: IPC bind itself replaces a live inode.
@@ -441,8 +470,7 @@ class IpcTransportDeclaration(TransportDeclaration):
                 raise RuntimeError("ACK bind cancelled while waiting for endpoint ownership")
             if cls.endpoint_in_use(port, host, config):
                 raise zmq.ZMQError(zmq.EADDRINUSE)
-            cls.bind_socket(endpoint_socket, host, port, config)
-        return cls.endpoint_url(port, host, config)
+            yield host, config
 
     @classmethod
     def cleanup_ack_socket(cls, url: str) -> None:

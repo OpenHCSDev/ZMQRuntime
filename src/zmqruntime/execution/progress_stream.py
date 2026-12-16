@@ -19,7 +19,6 @@ from zmqruntime.messages import (
     ExecutionStatus,
     ExecutionStatusSnapshot,
     MessageFields,
-    ResponseType,
     TaskProgress,
 )
 
@@ -64,7 +63,7 @@ class ExecutionProgressObservation:
         if self.terminal_snapshot is not None:
             snapshot = ExecutionStatusSnapshot.from_dict(self.terminal_snapshot)
             if (
-                snapshot.status is not ResponseType.OK
+                not snapshot.status.is_ok
                 or snapshot.execution is None
                 or not ExecutionStatus(snapshot.execution.status).is_terminal
             ):

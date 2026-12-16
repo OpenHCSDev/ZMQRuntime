@@ -210,17 +210,15 @@ class InMemoryExecutionLifecycleEngine:
                     applied=False,
                 )
             previous_end_time = record.end_time
-            if requested is ExecutionStatus.COMPLETE and results_summary is not None:
-                record.results_summary = results_summary
-            if requested is ExecutionStatus.FAILED:
-                record.error = error
-                record.traceback = traceback
-            requested.apply_to_record(record, timestamp=timestamp)
+            requested.apply_to_record(
+                record,
+                timestamp=timestamp,
+                results_summary=results_summary,
+                error=error,
+                traceback=traceback,
+            )
             try:
-                if (
-                    requested is ExecutionStatus.COMPLETE
-                    and self._finalize_terminal_record is not None
-                ):
+                if requested.is_complete and self._finalize_terminal_record is not None:
                     self._finalize_terminal_record(record)
             except Exception:
                 record.status = previous.value
@@ -243,7 +241,7 @@ class InMemoryExecutionLifecycleEngine:
         running: list[RunningExecutionInfo] = []
         now = time.time()
         for execution_id, record in self._records.items():
-            if record.status != ExecutionStatus.RUNNING.value:
+            if not ExecutionStatus(record.status).owns_active_work:
                 continue
             start_time = record.start_time or 0.0
             running.append(

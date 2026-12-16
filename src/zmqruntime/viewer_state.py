@@ -14,7 +14,7 @@ import logging
 import threading
 from abc import ABC
 from dataclasses import dataclass, field, replace
-from enum import Enum, auto
+from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from zmqruntime.streaming.process_manager import VisualizerProcessManager
@@ -26,11 +26,32 @@ logger = logging.getLogger(__name__)
 class ViewerState(Enum):
     """Lifecycle states for a viewer."""
 
-    LAUNCHING = auto()  # Process spawning, not yet responding to pings
-    READY = auto()  # Responding to control port, ready for data
-    PROCESSING = auto()  # Currently receiving/processing images
-    ERROR = auto()  # Failed to start or crashed
-    STOPPED = auto()  # Gracefully stopped
+    _is_usable: bool
+
+    def __new__(cls, value: int, is_usable: bool) -> ViewerState:
+        member = object.__new__(cls)
+        member._value_ = value
+        member._is_usable = is_usable
+        return member
+
+    LAUNCHING = (1, True)  # Process spawning, not yet responding to pings
+    READY = (2, True)  # Responding to control port, ready for data
+    PROCESSING = (3, True)  # Currently receiving/processing images
+    ERROR = (4, False)  # Failed to start or crashed
+    STOPPED = (5, False)  # Gracefully stopped
+
+    @property
+    def is_usable(self) -> bool:
+        """Whether a viewer in this lifecycle phase can serve requests."""
+        return self._is_usable
+
+    def for_queue_depth(self, count: int) -> ViewerState:
+        """Return the lifecycle state corresponding to ``count`` queued images."""
+        if count > 0 and self is ViewerState.READY:
+            return ViewerState.PROCESSING
+        if count == 0 and self is ViewerState.PROCESSING:
+            return ViewerState.READY
+        return self
 
 
 @dataclass
@@ -49,9 +70,7 @@ class ViewerInstance:
     @property
     def is_healthy(self) -> bool:
         """Check if viewer is in a usable state."""
-        if self.state in (ViewerState.ERROR, ViewerState.STOPPED):
-            return False
-        return self.visualizer.is_running
+        return self.state.is_usable and self.visualizer.is_running
 
 
 VisualizerFactory = Callable[[], VisualizerProcessManager]
@@ -304,10 +323,7 @@ class ViewerStateManager:
             instance = self._viewers.get(key)
             if instance:
                 instance.queued_images = count
-                if count > 0 and instance.state == ViewerState.READY:
-                    instance.state = ViewerState.PROCESSING
-                elif count == 0 and instance.state == ViewerState.PROCESSING:
-                    instance.state = ViewerState.READY
+                instance.state = instance.state.for_queue_depth(count)
                 self._notify_state_change(instance)
 
     def increment_processed(self, viewer_type: str, port: int) -> None:

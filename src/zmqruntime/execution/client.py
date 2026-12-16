@@ -281,7 +281,7 @@ class ExecutionClient(ZMQClient, ABC, Generic[TaskT, ConfigT]):
             ProgressRegistrationRequest(client_id=self._progress_client_id).to_dict(),
             timeout_ms=timeout_ms,
         )
-        if response.get(MessageFields.STATUS) != ResponseType.OK.value:
+        if not ResponseType.is_ok_wire(response.get(MessageFields.STATUS)):
             raise RuntimeError(f"Progress registration failed: {response}")
         registration = ProgressSubscriptionResponse.from_dict(response)
         with self._progress_lock:

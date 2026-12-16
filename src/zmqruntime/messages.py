@@ -500,68 +500,139 @@ class ResponseType(Enum):
     ERROR = "error"
     SHUTDOWN_ACK = "shutdown_ack"
 
+    @property
+    def is_ok(self) -> bool:
+        return self is type(self).OK
+
+    @property
+    def is_error(self) -> bool:
+        return self is type(self).ERROR
+
+    @classmethod
+    def is_ok_wire(cls, value: object) -> bool:
+        return value == cls.OK.value
+
 
 class ExecutionStatus(Enum):
     """Execution lifecycle declaration with behavior owned by each phase."""
 
+    _is_terminal: bool
+    _reports_running_transition: bool
+    _records_start_time: bool
+    _owns_active_work: bool
+    _is_complete: bool
+    _is_failed: bool
+    _is_cancelled: bool
+
     QUEUED = ("queued", False, False, False, False)
     RUNNING = ("running", False, True, True, True)
-    COMPLETE = ("complete", True, False, False, False)
+    COMPLETE = ("complete", True, False, False, False, True, False, False)
     COMPLETED = ("completed", True, False, False, False)
-    FAILED = ("failed", True, False, False, False)
-    CANCELLED = ("cancelled", True, False, False, False)
+    FAILED = ("failed", True, False, False, False, False, True, False)
+    CANCELLED = ("cancelled", True, False, False, False, False, False, True)
     ACCEPTED = ("accepted", False, False, False, False)
 
     def __new__(
         cls,
         value: str,
-        is_terminal: bool,
-        reports_running_transition: bool,
-        records_start_time: bool,
-        owns_active_work: bool,
-    ) -> "ExecutionStatus":
+        is_terminal: bool = False,
+        reports_running_transition: bool = False,
+        records_start_time: bool = False,
+        owns_active_work: bool = False,
+        is_complete: bool = False,
+        is_failed: bool = False,
+        is_cancelled: bool = False,
+    ) -> ExecutionStatus:
         member = object.__new__(cls)
         member._value_ = value
         member._is_terminal = is_terminal
         member._reports_running_transition = reports_running_transition
         member._records_start_time = records_start_time
         member._owns_active_work = owns_active_work
+        member._is_complete = is_complete
+        member._is_failed = is_failed
+        member._is_cancelled = is_cancelled
         return member
 
     @property
     def is_terminal(self) -> bool:
         """Whether observing this phase completes status polling."""
-
         return self._is_terminal
 
-    def reports_running_transition_from(self, previous: "ExecutionStatus") -> bool:
-        """Whether entering this phase should emit the running transition."""
+    @property
+    def is_complete(self) -> bool:
+        """Whether this phase represents a completed execution."""
+        return self._is_complete
 
+    @property
+    def is_cancelled(self) -> bool:
+        """Whether this phase represents a cancelled execution."""
+        return self._is_cancelled
+
+    def reports_running_transition_from(self, previous: ExecutionStatus) -> bool:
+        """Whether entering this phase should emit the running transition."""
         return self._reports_running_transition and previous is type(self).QUEUED
 
     @property
     def owns_active_work(self) -> bool:
         """Whether this phase can have work that requires interruption."""
-
         return self._owns_active_work
 
-    def apply_to_record(self, record: "ExecutionRecord", *, timestamp: float) -> None:
+    def apply_to_record(
+        self,
+        record: ExecutionRecord,
+        *,
+        timestamp: float,
+        results_summary: Optional[Dict[str, Any]] = None,
+        error: Optional[str] = None,
+        traceback: Optional[str] = None,
+    ) -> None:
         """Apply phase-owned lifecycle fields to an execution record."""
-
+        if self._is_complete and results_summary is not None:
+            record.results_summary = results_summary
+        if self._is_failed:
+            record.error = error
+            record.traceback = traceback
         if self._records_start_time:
             record.start_time = timestamp
         if self.is_terminal:
             record.end_time = timestamp
         record.status = self.value
 
-    @classmethod
-    def from_wire(cls, value: object) -> Optional["ExecutionStatus"]:
-        """Resolve a known wire value while preserving forward compatibility."""
+    def wait_result(
+        self,
+        record: ExecutionRecord,
+        raw_execution: Any,
+    ) -> Optional[Dict[str, Any]]:
+        """Project a terminal wait-loop result when this phase settles waiting."""
+        if self._is_complete:
+            extra = record._complete_wait_extra()
+        elif self._is_failed:
+            extra = record._failed_wait_extra()
+        elif self._is_cancelled:
+            extra = {MessageFields.MESSAGE: "Execution was cancelled"}
+        else:
+            return None
+        return {
+            MessageFields.STATUS: self.value,
+            MessageFields.EXECUTION_ID: record.execution_id,
+            MessageFields.EXECUTION: raw_execution,
+            **extra,
+        }
 
+    @classmethod
+    def from_wire(cls, value: object) -> Optional[ExecutionStatus]:
+        """Resolve a known wire value while preserving forward compatibility."""
         try:
             return cls(value)
         except (TypeError, ValueError):
             return None
+
+    @classmethod
+    def is_complete_wire(cls, value: object) -> bool:
+        """Whether a raw wire status string represents COMPLETE."""
+        status = cls.from_wire(value)
+        return status is not None and status.is_complete
 
 
 class SocketType(Enum):
@@ -744,7 +815,7 @@ class ExecutionRecord(WireMessage):
     progress_sequence: int = 0
 
     def __post_init__(self) -> None:
-        if isinstance(self.progress_sequence, bool) or not isinstance(self.progress_sequence, int):
+        if isinstance(self.progress_sequence, bool):
             raise TypeError("Execution progress sequence must be an integer")
         if self.progress_sequence < 0:
             raise ValueError("Execution progress sequence cannot be negative")
@@ -759,6 +830,12 @@ class ExecutionRecord(WireMessage):
 
     def pop_extra(self, key: str, default: Any = None) -> Any:
         return self.extras.pop(key, default)
+
+    def _complete_wait_extra(self) -> Dict[str, Any]:
+        return {"results": {} if self.results_summary is None else dict(self.results_summary)}
+
+    def _failed_wait_extra(self) -> Dict[str, Any]:
+        return {} if self.error is None else {MessageFields.MESSAGE: self.error}
 
 
 @dataclass(frozen=True)
@@ -1105,11 +1182,9 @@ class AckReturnRoute(WireMessage):
     owner: ProcessIdentity
 
     def __post_init__(self) -> None:
-        if not isinstance(self.url, str) or not self.url:
+        if not self.url:
             raise ValueError("ACK destination must be a nonempty transport URL")
         UUID(self.incarnation)
-        if not isinstance(self.owner, ProcessIdentity):
-            raise TypeError("ACK route requires a ProcessIdentity")
 
 
 @dataclass(frozen=True, slots=True)
@@ -1121,10 +1196,8 @@ class ImageTransferIdentity(WireMessage):
     producer: ProcessIdentity = field(default_factory=ProcessIdentity.current)
 
     def __post_init__(self) -> None:
-        if not isinstance(self.image_id, str) or not self.image_id:
+        if not self.image_id:
             raise ValueError("Image transfer requires a nonempty image ID")
-        if not isinstance(self.return_route, AckReturnRoute):
-            raise TypeError("Image transfer requires an AckReturnRoute")
 
     @classmethod
     def from_item(cls, data: Mapping[str, Any]) -> "ImageTransferIdentity | None":

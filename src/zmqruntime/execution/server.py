@@ -145,7 +145,7 @@ class ExecutionServer(ZMQServer, ABC):
                     logger.info(f"Published {count} progress update(s) to ZMQ")
                 break
             logger.info(
-                f"Publishing to ZMQ: step={progress_update.get('step')}, "
+                f"Publishing to ZMQ: "
                 f"axis={progress_update.get('axis_id')}, subject_id={progress_update.get('subject_id')}, "
                 f"percent={progress_update.get('percent')}"
             )
@@ -206,7 +206,7 @@ class ExecutionServer(ZMQServer, ABC):
                         break
 
                     record = self.active_executions[execution_id]
-                    if record.status == ExecutionStatus.CANCELLED.value:
+                    if ExecutionStatus(record.status).is_cancelled:
                         logger.info(
                             "[%s] Execution was cancelled while queued, skipping", execution_id
                         )
