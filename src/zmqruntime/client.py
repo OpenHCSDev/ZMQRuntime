@@ -244,7 +244,7 @@ class EndpointProcess(ABC):
 
 
 @dataclass(frozen=True, slots=True)
-class _ObservedEndpointProcess(EndpointProcess, ABC):
+class _ObservedEndpointProcess(EndpointProcess):
     """Template owner for exact child exit observation and bounded waits."""
 
     _exit_completed: threading.Event = field(init=False, repr=False, compare=False)
@@ -570,9 +570,10 @@ class _EndpointShutdownOperation:
         )
         if endpoint is None and process_identity is None and not target.occupied_ports(config):
             return EndpointShutdownResult(succeeded=True, endpoint_terminated=True)
-        if endpoint is not None and mode.required_capability not in endpoint.control_capabilities:
-            return EndpointShutdownResult(succeeded=False, endpoint_terminated=False)
-        if endpoint is None and expected_process_identity is None:
+        if (
+            endpoint is not None
+            and mode.required_capability not in endpoint.control_capabilities
+        ) or (endpoint is None and expected_process_identity is None):
             return EndpointShutdownResult(succeeded=False, endpoint_terminated=False)
 
         acknowledged = False

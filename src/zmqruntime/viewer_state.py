@@ -96,17 +96,17 @@ class ViewerStateManager:
     - _visualizers dict in orchestrator.py
     """
 
-    _instance: Optional["ViewerStateManager"] = None
+    _instance: Optional[ViewerStateManager] = None
     _instance_lock = threading.Lock()
 
-    def __new__(cls) -> "ViewerStateManager":
+    def __new__(cls) -> ViewerStateManager:
         """Prevent direct instantiation - use get_instance()."""
         raise RuntimeError(
             "ViewerStateManager is a singleton. Use ViewerStateManager.get_instance()"
         )
 
     @classmethod
-    def get_instance(cls) -> "ViewerStateManager":
+    def get_instance(cls) -> ViewerStateManager:
         """Get or create the singleton instance."""
         if cls._instance is None:
             with cls._instance_lock:

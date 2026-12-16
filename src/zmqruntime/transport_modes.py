@@ -24,6 +24,7 @@ from metaclass_registry import AutoRegisterMeta
 from zmqruntime.config import TransportMode, ZMQConfig
 from zmqruntime.messages import ProcessIdentity
 from zmqruntime.timeouts import OperationCancellation, OperationDeadline
+from zmqruntime.transport import DataControlPortPairAuthority
 
 # Startup lock handles this process holds, by lock path. Windows locks are
 # mandatory, so the owner record inside a held lock file is readable and
@@ -440,7 +441,6 @@ class TcpTransportDeclaration(TransportDeclaration):
         Another process can still bind the pair before the caller does. The
         client's launch check then refuses that server instead of using it.
         """
-        from zmqruntime.transport import DataControlPortPairAuthority
 
         pair = DataControlPortPairAuthority.acquire(config, transport_mode=cls.mode)
         yield replace(config, default_port=pair.data_port)
