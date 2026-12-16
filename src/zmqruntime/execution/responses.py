@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Mapping, TypeAlias
+from typing import Generic, Mapping, TypeAlias, TypeVar
 
 from zmqruntime.messages import ExecutionRecord, ExecutionStatus, MessageFields, ResponseType
+
+StatusT = TypeVar("StatusT", covariant=True)
 
 WireValue: TypeAlias = (
     str
@@ -62,17 +64,47 @@ class ExecutionResponseDiagnostic:
         return {MessageFields.MESSAGE: self.require_text("Execution response")}
 
 
-@dataclass(frozen=True, slots=True)
-class ExecutionSubmissionResponse:
-    """Typed view of an execution submission response."""
+class ExecutionSubmissionField(str, Enum):
+    """Wire fields owned by execution submission responses."""
 
-    status: ResponseType
+    EXECUTION_ID = MessageFields.EXECUTION_ID
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionResponseWireFields(Generic[StatusT]):
+    """Shared parsed fields present on execution response envelopes."""
+
+    status: StatusT
     execution_id: str | None
     diagnostic: ExecutionResponseDiagnostic
 
     @classmethod
+    def _parse_wire_fields(cls, response: WireResponse) -> ExecutionResponseWireFields[str]:
+        execution_id = None
+        if MessageFields.EXECUTION_ID in response:
+            execution_id = optional_wire_text(
+                response,
+                ExecutionSubmissionField.EXECUTION_ID,
+            )
+
+        return ExecutionResponseWireFields(
+            status=str(response[MessageFields.STATUS]),
+            execution_id=execution_id,
+            diagnostic=ExecutionResponseDiagnostic.from_wire(response),
+        )
+
+    @classmethod
+    def from_wire(cls, response: WireResponse) -> ExecutionResponseWireFields[str | ResponseType]:
+        return cls._parse_wire_fields(response)
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionSubmissionResponse(ExecutionResponseWireFields[ResponseType]):
+    """Typed view of an execution submission response."""
+
+    @classmethod
     def from_wire(cls, response: WireResponse) -> "ExecutionSubmissionResponse":
-        fields = ExecutionResponseWireFields.from_wire(response)
+        fields = ExecutionResponseWireFields._parse_wire_fields(response)
         return cls(
             status=ResponseType(fields.status),
             execution_id=fields.execution_id,
@@ -98,48 +130,20 @@ class ExecutionSubmissionResponse:
         return self.diagnostic.require_text(context)
 
 
-class ExecutionSubmissionField(str, Enum):
-    """Wire fields owned by execution submission responses."""
-
-    EXECUTION_ID = MessageFields.EXECUTION_ID
-
-
 @dataclass(frozen=True, slots=True)
-class ExecutionResponseWireFields:
-    """Shared parsed fields present on execution response envelopes."""
-
-    status: str
-    execution_id: str | None
-    diagnostic: ExecutionResponseDiagnostic
-
-    @classmethod
-    def from_wire(cls, response: WireResponse) -> "ExecutionResponseWireFields":
-        execution_id = None
-        if MessageFields.EXECUTION_ID in response:
-            execution_id = optional_wire_text(
-                response,
-                ExecutionSubmissionField.EXECUTION_ID,
-            )
-
-        return cls(
-            status=str(response[MessageFields.STATUS]),
-            execution_id=execution_id,
-            diagnostic=ExecutionResponseDiagnostic.from_wire(response),
-        )
-
-
-@dataclass(frozen=True, slots=True)
-class ExecutionWaitResult:
+class ExecutionWaitResult(ExecutionResponseWireFields[str]):
     """Typed view of an execution wait result."""
 
-    fields: ExecutionResponseWireFields
     execution: ExecutionRecord | None = None
 
     @classmethod
     def from_wire(cls, response: WireResponse) -> "ExecutionWaitResult":
+        wire_fields = ExecutionResponseWireFields._parse_wire_fields(response)
         execution = response.get(MessageFields.EXECUTION)
         return cls(
-            fields=ExecutionResponseWireFields.from_wire(response),
+            status=wire_fields.status,
+            execution_id=wire_fields.execution_id,
+            diagnostic=wire_fields.diagnostic,
             execution=(
                 ExecutionRecord.from_dict(dict(execution))
                 if isinstance(execution, Mapping)
@@ -161,18 +165,6 @@ class ExecutionWaitResult:
         ):
             raise RuntimeError(f"{context} has no matching completed execution record")
         return record
-
-    @property
-    def status(self) -> str:
-        return self.fields.status
-
-    @property
-    def execution_id(self) -> str | None:
-        return self.fields.execution_id
-
-    @property
-    def diagnostic(self) -> ExecutionResponseDiagnostic:
-        return self.fields.diagnostic
 
     @property
     def complete(self) -> bool:

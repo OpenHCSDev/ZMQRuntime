@@ -5,10 +5,9 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import Enum
-from typing import Callable, Dict, Generic, List, Optional, TypeVar
+from typing import Callable, Dict, Generic, List, TypeVar
 
 from zmqruntime.subscription import CallbackSubscription, SubscriptionABC
 
@@ -33,38 +32,7 @@ class EventRegistryMutation(Generic[TEvent]):
     event: TEvent | None = None
 
 
-class EventRegistryABC(ABC, Generic[TEvent]):
-    """Nominal contract for latest-event registries."""
-
-    @abstractmethod
-    def register_event(self, execution_id: str, event: TEvent) -> bool:
-        """Register one event when it is newer than the retained event."""
-
-    @abstractmethod
-    def get_events(self, execution_id: str) -> List[TEvent]:
-        """Return latest event set for one execution id."""
-
-    @abstractmethod
-    def get_execution_ids(self) -> List[str]:
-        """Return execution ids currently tracked."""
-
-    @abstractmethod
-    def clear_execution(self, execution_id: str) -> None:
-        """Remove one execution id from the registry."""
-
-    @abstractmethod
-    def clear_all(self) -> None:
-        """Drop all events while preserving registered listeners."""
-
-    @abstractmethod
-    def subscribe_mutations(
-        self,
-        listener: Callable[[EventRegistryMutation[TEvent]], None],
-    ) -> SubscriptionABC:
-        """Return the owned registration for one mutation listener."""
-
-
-class LatestEventRegistry(EventRegistryABC[TEvent], Generic[TEvent, TKey]):
+class LatestEventRegistry(Generic[TEvent, TKey]):
     """Thread-safe registry that keeps one latest event per semantic key."""
 
     def __init__(
@@ -113,25 +81,10 @@ class LatestEventRegistry(EventRegistryABC[TEvent], Generic[TEvent, TKey]):
             events = list(self._events.get(execution_id, {}).values())
         return sorted(events, key=self._timestamp_of)
 
-    def get_latest_event(self, execution_id: str) -> Optional[TEvent]:
-        events = self.get_events(execution_id)
-        return max(events, key=self._timestamp_of) if events else None
-
     def add_listener(self, listener: Callable[[str, TEvent], None]) -> None:
         with self._lock:
             if listener not in self._listeners:
                 self._listeners.append(listener)
-
-    def remove_listener(self, listener: Callable[[str, TEvent], None]) -> bool:
-        with self._lock:
-            if listener in self._listeners:
-                self._listeners.remove(listener)
-                return True
-            return False
-
-    def clear_listeners(self) -> None:
-        with self._lock:
-            self._listeners.clear()
 
     def add_mutation_listener(
         self,
@@ -195,7 +148,7 @@ class LatestEventRegistry(EventRegistryABC[TEvent], Generic[TEvent, TKey]):
         for listener in mutation_listeners:
             self._notify_mutation_listener(listener, mutation)
 
-    def cleanup_old_executions(self, retention_seconds: Optional[float] = None) -> int:
+    def cleanup_old_executions(self, retention_seconds: float | None = None) -> int:
         max_age = self._retention_seconds if retention_seconds is None else retention_seconds
         now = time.time()
         removed_execution_ids: List[str] = []
@@ -227,10 +180,6 @@ class LatestEventRegistry(EventRegistryABC[TEvent], Generic[TEvent, TKey]):
     def get_execution_ids(self) -> List[str]:
         with self._lock:
             return list(self._events.keys())
-
-    def get_event_count(self, execution_id: str) -> int:
-        with self._lock:
-            return len(self._events.get(execution_id, {}))
 
     @staticmethod
     def _notify_listener(

@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from functools import singledispatch
 from multiprocessing.process import BaseProcess
-from typing import Generic, TypeVar
+from typing import ClassVar, Generic, TypeVar
 
 import zmq
 
@@ -192,6 +192,8 @@ class EndpointClientSession(Generic[CompatibleClientT]):
 class ClientEndpointConnection(ABC):
     """Single authoritative state for one established client connection."""
 
+    endpoint: PongResponse
+
     @abstractmethod
     def close_client(self, persistent: bool) -> None:
         """Release client ownership according to endpoint persistence policy."""
@@ -207,10 +209,6 @@ class ClientEndpointConnection(ABC):
     @abstractmethod
     def known_process_is_alive(self, endpoint_is_local: bool) -> bool | None:
         """Return exact endpoint-process liveness when it can be proven."""
-
-    @abstractmethod
-    def handshake_response(self) -> PongResponse:
-        """Return the handshake that established this connection."""
 
 
 class EndpointProcess(ABC):
@@ -292,8 +290,11 @@ class _ObservedEndpointProcess(EndpointProcess, ABC):
     )
     _identity: ProcessIdentity = field(init=False, repr=False)
 
+    _process_label: ClassVar[str]
+    process: BaseProcess | subprocess.Popen
+
     def __post_init__(self) -> None:
-        object.__setattr__(self, "_identity", self._capture_identity())
+        object.__setattr__(self, "_identity", ProcessIdentity.for_pid(self.process.pid))
         object.__setattr__(
             self,
             "_exit_observation",
@@ -305,10 +306,6 @@ class _ObservedEndpointProcess(EndpointProcess, ABC):
         return self._identity
 
     @abstractmethod
-    def _capture_identity(self) -> ProcessIdentity:
-        """Capture identity before the owned process reaper can release the PID."""
-
-    @abstractmethod
     def _wait_and_resolve_exit(self) -> ProcessExit:
         """Perform the platform wait and resolve its exact terminal status."""
 
@@ -317,57 +314,6 @@ class _ObservedEndpointProcess(EndpointProcess, ABC):
 
     def wait_for_exit(self, timeout: float) -> ProcessExit | None:
         return self._exit_observation.wait(timeout)
-
-
-@dataclass(frozen=True, slots=True)
-class MultiprocessingEndpointProcess(_ObservedEndpointProcess):
-    """Endpoint process backed by multiprocessing."""
-
-    process: BaseProcess
-
-    def _capture_identity(self) -> ProcessIdentity:
-        return ProcessIdentity.for_pid(self.process.pid)
-
-    def _wait_and_resolve_exit(self) -> ProcessExit:
-        self.process.join()
-        returncode = self.process.exitcode
-        if returncode is None:
-            raise RuntimeError("Multiprocessing endpoint exited without a return code")
-        return ProcessExit(returncode)
-
-    def is_alive(self) -> bool:
-        return self.process.is_alive()
-
-    def stop(
-        self,
-        timeout: float = 5.0,
-        kill_timeout: float = 2.0,
-    ) -> bool:
-        forced = False
-        if self.is_alive():
-            self.process.terminate()
-        if self.wait_for_exit(timeout) is None:
-            forced = True
-            self.process.kill()
-        if self.wait_for_exit(kill_timeout) is None:
-            raise TimeoutError("Multiprocessing endpoint process did not terminate")
-        return forced
-
-
-@dataclass(frozen=True, slots=True)
-class SubprocessEndpointProcess(_ObservedEndpointProcess):
-    """Endpoint process backed by subprocess.Popen."""
-
-    process: subprocess.Popen
-
-    def _capture_identity(self) -> ProcessIdentity:
-        return ProcessIdentity.for_pid(self.process.pid)
-
-    def _wait_and_resolve_exit(self) -> ProcessExit:
-        return ProcessExit(self.process.wait())
-
-    def is_alive(self) -> bool:
-        return self.process.poll() is None
 
     def stop(
         self,
@@ -380,8 +326,40 @@ class SubprocessEndpointProcess(_ObservedEndpointProcess):
             return False
         self.process.kill()
         if self.wait_for_exit(kill_timeout) is None:
-            raise TimeoutError("Subprocess endpoint process did not terminate")
+            raise TimeoutError(f"{self._process_label} endpoint process did not terminate")
         return True
+
+
+@dataclass(frozen=True, slots=True)
+class MultiprocessingEndpointProcess(_ObservedEndpointProcess):
+    """Endpoint process backed by multiprocessing."""
+
+    _process_label: ClassVar[str] = "Multiprocessing"
+    process: BaseProcess
+
+    def _wait_and_resolve_exit(self) -> ProcessExit:
+        self.process.join()
+        returncode = self.process.exitcode
+        if returncode is None:
+            raise RuntimeError("Multiprocessing endpoint exited without a return code")
+        return ProcessExit(returncode)
+
+    def is_alive(self) -> bool:
+        return self.process.is_alive()
+
+
+@dataclass(frozen=True, slots=True)
+class SubprocessEndpointProcess(_ObservedEndpointProcess):
+    """Endpoint process backed by subprocess.Popen."""
+
+    _process_label: ClassVar[str] = "Subprocess"
+    process: subprocess.Popen
+
+    def _wait_and_resolve_exit(self) -> ProcessExit:
+        return ProcessExit(self.process.wait())
+
+    def is_alive(self) -> bool:
+        return self.process.poll() is None
 
 
 EndpointProcessSource = EndpointProcess | BaseProcess | subprocess.Popen
@@ -535,9 +513,6 @@ class OwnedEndpointConnection(ClientEndpointConnection):
     def known_process_is_alive(self, endpoint_is_local: bool) -> bool | None:
         return self.owned_process_is_alive()
 
-    def handshake_response(self) -> PongResponse:
-        return self.endpoint
-
 
 @dataclass(frozen=True, slots=True)
 class AttachedEndpointConnection(ClientEndpointConnection):
@@ -558,9 +533,6 @@ class AttachedEndpointConnection(ClientEndpointConnection):
         if not endpoint_is_local or self.endpoint.process_identity is None:
             return None
         return self.endpoint.process_identity.is_alive()
-
-    def handshake_response(self) -> PongResponse:
-        return self.endpoint
 
 
 @dataclass(frozen=True, slots=True)
@@ -662,16 +634,29 @@ class _EndpointShutdownOperation:
             acknowledged=acknowledged, request_attempted=request_attempted,
         ))
 
+    def _result(
+        self,
+        *,
+        succeeded: bool,
+        endpoint_terminated: bool,
+        process_exited: bool | None,
+    ) -> EndpointShutdownResult:
+        return EndpointShutdownResult(
+            succeeded=succeeded,
+            endpoint_terminated=endpoint_terminated,
+            process_identity=self.process_identity,
+            process_exited=process_exited,
+            request_attempted=self.request_attempted,
+            acknowledged=self.acknowledged,
+        )
+
     def acknowledgement_result(self) -> EndpointShutdownResult:
         """Report whether a non-terminating shutdown request was acknowledged."""
 
-        return EndpointShutdownResult(
+        return self._result(
             succeeded=self.acknowledged,
             endpoint_terminated=False,
-            process_identity=self.process_identity,
             process_exited=self._process_exited(),
-            request_attempted=self.request_attempted,
-            acknowledged=self.acknowledged,
         )
 
     def termination_result(self) -> EndpointShutdownResult:
@@ -708,13 +693,10 @@ class _EndpointShutdownOperation:
                 ):
                     # A shutdown request may already have arrived at the original
                     # child. Retain that disposition, but never signal a successor.
-                    return EndpointShutdownResult(
+                    return self._result(
                         succeeded=False,
                         endpoint_terminated=False,
-                        process_identity=self.process_identity,
                         process_exited=self._process_exited(),
-                        request_attempted=self.request_attempted,
-                        acknowledged=self.acknowledged,
                     )
             time.sleep(min(0.05, self.deadline.remaining_seconds_or_zero()))
 
@@ -730,13 +712,10 @@ class _EndpointShutdownOperation:
             self.target.cleanup_stale_addresses(self.config)
         endpoint_terminated = not self.target.occupied_ports(self.config)
         succeeded = endpoint_terminated and self._process_exit_satisfied(exited)
-        return EndpointShutdownResult(
+        return self._result(
             succeeded=succeeded,
             endpoint_terminated=endpoint_terminated,
-            process_identity=self.process_identity,
             process_exited=exited,
-            request_attempted=self.request_attempted,
-            acknowledged=self.acknowledged,
         )
 
     def _process_exit_satisfied(self, exited: bool | None) -> bool:
@@ -794,12 +773,6 @@ class EndpointShutdownMode(str, Enum):
         EndpointControlCapability.FORCE_SHUTDOWN,
         _EndpointShutdownOperation.termination_result,
     )
-
-    @classmethod
-    def from_graceful(cls, graceful: bool) -> EndpointShutdownMode:
-        """Resolve a legacy Boolean only at the nominal declaration boundary."""
-
-        return cls.GRACEFUL if graceful else cls.FORCE
 
     @classmethod
     def from_force(cls, force: bool) -> EndpointShutdownMode:
@@ -1274,7 +1247,7 @@ class ZMQClient(ABC):
         """Return the handshake owned by the established connection, if any."""
 
         connection = self._connection
-        return None if connection is None else connection.handshake_response()
+        return None if connection is None else connection.endpoint
 
     def owned_server_process_is_alive(self) -> bool | None:
         """Return exact liveness when this client owns the server process."""
@@ -1443,46 +1416,6 @@ class ZMQClient(ABC):
             target, config, mode, deadline=deadline,
             expected_process_identity=expected_process_identity,
         )
-
-    @staticmethod
-    def shutdown_server_on_port(
-        port: int,
-        graceful: bool = True,
-        timeout: float = 5.0,
-        transport_mode: TransportMode | None = None,
-        host: str = "localhost",
-        config: ZMQConfig | None = None,
-    ) -> EndpointShutdownResult:
-        """Compatibility boundary for callers still supplying a Boolean mode."""
-
-        return ZMQClient.shutdown_endpoint_on_port(
-            port=port,
-            mode=EndpointShutdownMode.from_graceful(graceful),
-            timeout=timeout,
-            transport_mode=transport_mode,
-            host=host,
-            config=config,
-        )
-
-    @staticmethod
-    def kill_server_on_port(
-        port: int,
-        graceful: bool = True,
-        timeout: float = 5.0,
-        transport_mode: TransportMode | None = None,
-        host: str = "localhost",
-        config: ZMQConfig | None = None,
-    ) -> bool:
-        """Compatibility wrapper for callers that only consume success."""
-
-        return ZMQClient.shutdown_server_on_port(
-            port=port,
-            graceful=graceful,
-            timeout=timeout,
-            transport_mode=transport_mode,
-            host=host,
-            config=config,
-        ).succeeded
 
     @abstractmethod
     def _spawn_server_process(self):

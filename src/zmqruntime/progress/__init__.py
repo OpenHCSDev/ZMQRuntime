@@ -1,21 +1,19 @@
 """Generic progress registry + projection primitives."""
 
-from .projection import (
+from zmqruntime.progress.projection import (
     GenericAxisProjection,
     GenericExecutionProjection,
     GenericSubjectProjection,
     ProgressProjectionAdapterABC,
     build_execution_projection,
 )
-from .registry import (
-    EventRegistryABC,
+from zmqruntime.progress.registry import (
     EventRegistryMutation,
     EventRegistryMutationKind,
     LatestEventRegistry,
 )
 
 __all__ = [
-    "EventRegistryABC",
     "EventRegistryMutation",
     "EventRegistryMutationKind",
     "LatestEventRegistry",
