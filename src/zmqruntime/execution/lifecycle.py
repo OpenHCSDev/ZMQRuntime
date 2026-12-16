@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import time
-from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass
 from threading import RLock
@@ -61,80 +60,7 @@ class ExecutionCancellationResult:
         )
 
 
-class ExecutionLifecycleEngineABC(ABC):
-    """Abstract execution lifecycle manager."""
-
-    @abstractmethod
-    def enqueue(self, record: ExecutionRecord) -> int:
-        """Store queued record and return 1-based queue position."""
-
-    @abstractmethod
-    def get(self, execution_id: str) -> ExecutionRecord | None:
-        """Get record by id."""
-
-    @abstractmethod
-    def records(self) -> dict[str, ExecutionRecord]:
-        """Mutable record store."""
-
-    @abstractmethod
-    def mark_running(
-        self, execution_id: str, start_time: float | None = None
-    ) -> ExecutionLifecycleTransition:
-        """Transition to running."""
-
-    @abstractmethod
-    def mark_complete(
-        self,
-        execution_id: str,
-        end_time: float | None = None,
-        *,
-        results_summary: dict | None = None,
-    ) -> ExecutionLifecycleTransition:
-        """Transition to complete."""
-
-    @abstractmethod
-    def mark_failed(
-        self,
-        execution_id: str,
-        error: str,
-        end_time: float | None = None,
-        traceback: str | None = None,
-    ) -> ExecutionLifecycleTransition:
-        """Transition to failed."""
-
-    @abstractmethod
-    def mark_cancelled(
-        self, execution_id: str, end_time: float | None = None
-    ) -> ExecutionLifecycleTransition:
-        """Transition to cancelled."""
-
-    @abstractmethod
-    def cancel(
-        self, execution_id: str, end_time: float | None = None
-    ) -> ExecutionCancellationResult:
-        """Cancel one execution and describe whether active work must stop."""
-
-    @abstractmethod
-    def queue_position(self, execution_id: str) -> int:
-        """Return 1-based queue position, 0 when not queued."""
-
-    @abstractmethod
-    def cancel_all_active(
-        self, end_time: float | None = None
-    ) -> tuple[ExecutionCancellationResult, ...]:
-        """Cancel all running/queued records."""
-
-    @abstractmethod
-    def snapshot(
-        self,
-        *,
-        uptime: float,
-        execution_id: str | None = None,
-    ) -> ExecutionStatusSnapshot:
-        """Build typed status snapshot for one/all executions."""
-
-
-class InMemoryExecutionLifecycleEngine(ExecutionLifecycleEngineABC):
+class InMemoryExecutionLifecycleEngine:
     """Thread-compatible in-memory lifecycle implementation."""
 
     def __init__(

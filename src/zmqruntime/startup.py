@@ -265,26 +265,16 @@ class EndpointStartupStatusReader:
 class EndpointStartupObserver(ABC):
     """Nominal readiness-loop view of endpoint startup activity."""
 
-    @abstractmethod
     def poll_activity(self) -> bool:
         """Publish newly observed activity and report whether any occurred."""
+        return False
 
-    @abstractmethod
     def should_abort(self) -> bool:
         """Return whether readiness can no longer be reached."""
-
-
-class IdleEndpointStartupObserver(EndpointStartupObserver):
-    """Observer for endpoints without a child startup journal."""
-
-    def poll_activity(self) -> bool:
-        return False
-
-    def should_abort(self) -> bool:
         return False
 
 
-IDLE_ENDPOINT_STARTUP_OBSERVER = IdleEndpointStartupObserver()
+IDLE_ENDPOINT_STARTUP_OBSERVER = EndpointStartupObserver()
 
 
 class EndpointStartupProcessObserver(EndpointStartupObserver):

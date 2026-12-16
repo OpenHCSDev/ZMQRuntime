@@ -49,7 +49,6 @@ from zmqruntime.startup import (
 from zmqruntime.timeouts import OperationCancellation, OperationDeadline
 from zmqruntime.transport import (
     TransportEndpoint,
-    endpoint_startup_lock,
     is_port_in_use,
     request_control_ping,
     resolve_transport_mode,
@@ -244,50 +243,13 @@ class EndpointProcess(ABC):
         """Terminate the exact process and report whether escalation was required."""
 
 
-class _EndpointProcessExitObservation:
-    """Observe and retain one exact child until its platform wait completes."""
-
-    def __init__(self, wait_for_exit: Callable[[], ProcessExit]) -> None:
-        self._wait_for_exit = wait_for_exit
-        self._completed = threading.Event()
-        self._exit: ProcessExit | None = None
-        self._failure: BaseException | None = None
-        threading.Thread(
-            target=self._observe,
-            name="zmqruntime-endpoint-process-reaper",
-            daemon=True,
-        ).start()
-
-    def _observe(self) -> None:
-        try:
-            self._exit = self._wait_for_exit()
-        except BaseException as error:
-            self._failure = error
-        finally:
-            self._completed.set()
-
-    def exit(self) -> ProcessExit | None:
-        if not self._completed.is_set():
-            return None
-        if self._failure is not None:
-            raise RuntimeError("Failed to observe endpoint process exit") from self._failure
-        return self._exit
-
-    def wait(self, timeout: float) -> ProcessExit | None:
-        if not self._completed.wait(timeout=timeout):
-            return None
-        return self.exit()
-
-
 @dataclass(frozen=True, slots=True)
 class _ObservedEndpointProcess(EndpointProcess, ABC):
     """Template owner for exact child exit observation and bounded waits."""
 
-    _exit_observation: _EndpointProcessExitObservation = field(
-        init=False,
-        repr=False,
-        compare=False,
-    )
+    _exit_completed: threading.Event = field(init=False, repr=False, compare=False)
+    _exit_result: ProcessExit | None = field(default=None, init=False, repr=False, compare=False)
+    _exit_failure: BaseException | None = field(default=None, init=False, repr=False, compare=False)
     _identity: ProcessIdentity = field(init=False, repr=False)
 
     _process_label: ClassVar[str]
@@ -295,11 +257,20 @@ class _ObservedEndpointProcess(EndpointProcess, ABC):
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "_identity", ProcessIdentity.for_pid(self.process.pid))
-        object.__setattr__(
-            self,
-            "_exit_observation",
-            _EndpointProcessExitObservation(self._wait_and_resolve_exit),
-        )
+        object.__setattr__(self, "_exit_completed", threading.Event())
+        threading.Thread(
+            target=self._observe_exit,
+            name="zmqruntime-endpoint-process-reaper",
+            daemon=True,
+        ).start()
+
+    def _observe_exit(self) -> None:
+        try:
+            object.__setattr__(self, "_exit_result", self._wait_and_resolve_exit())
+        except BaseException as error:
+            object.__setattr__(self, "_exit_failure", error)
+        finally:
+            self._exit_completed.set()
 
     @property
     def identity(self) -> ProcessIdentity:
@@ -310,10 +281,16 @@ class _ObservedEndpointProcess(EndpointProcess, ABC):
         """Perform the platform wait and resolve its exact terminal status."""
 
     def exit(self) -> ProcessExit | None:
-        return self._exit_observation.exit()
+        if not self._exit_completed.is_set():
+            return None
+        if self._exit_failure is not None:
+            raise RuntimeError("Failed to observe endpoint process exit") from self._exit_failure
+        return self._exit_result
 
     def wait_for_exit(self, timeout: float) -> ProcessExit | None:
-        return self._exit_observation.wait(timeout)
+        if not self._exit_completed.wait(timeout=timeout):
+            return None
+        return self.exit()
 
     def stop(
         self,
@@ -999,9 +976,7 @@ class ZMQClient(ABC):
                         return True
                     if self._connection_cancelled():
                         return self._cancelled_connection_result()
-                    with endpoint_startup_lock(
-                        self.port,
-                        self.transport_mode,
+                    with self.endpoint.startup_lock(
                         self.config,
                         cancellation=self._connection_cancellation.get(),
                     ) as lock_acquired:

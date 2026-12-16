@@ -3,44 +3,14 @@
 from __future__ import annotations
 
 import time
-from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any, Callable, Dict
 
 from zmqruntime.messages import ExecutionStatus
 
 
-class ExecutionStatusPollPolicyABC(ABC):
-    """Policy boundary for execution status polling behavior."""
-
-    @property
-    def poll_interval_seconds(self) -> float:
-        return 0.5
-
-    @abstractmethod
-    def poll_status(self, execution_id: str) -> Dict[str, Any]:
-        """Fetch current status payload."""
-
-    def on_running(self, execution_id: str, execution_payload: Dict[str, Any]) -> None:
-        pass
-
-    def on_terminal(
-        self,
-        execution_id: str,
-        terminal_status: str,
-        execution_payload: Dict[str, Any],
-    ) -> None:
-        pass
-
-    def on_status_error(self, execution_id: str, message: str) -> None:
-        pass
-
-    def on_poll_exception(self, execution_id: str, error: Exception) -> bool:
-        return True
-
-
 @dataclass(frozen=True)
-class CallbackExecutionStatusPollPolicy(ExecutionStatusPollPolicyABC):
+class CallbackExecutionStatusPollPolicy:
     """Callback-backed poll policy."""
 
     poll_status_fn: Callable[[str], Dict[str, Any]]
@@ -49,10 +19,6 @@ class CallbackExecutionStatusPollPolicy(ExecutionStatusPollPolicyABC):
     on_terminal_fn: Callable[[str, str, Dict[str, Any]], None] | None = None
     on_status_error_fn: Callable[[str, str], None] | None = None
     on_poll_exception_fn: Callable[[str, Exception], bool] | None = None
-
-    @property
-    def poll_interval_seconds(self) -> float:
-        return self.poll_interval_seconds_value
 
     def poll_status(self, execution_id: str) -> Dict[str, Any]:
         return self.poll_status_fn(execution_id)
@@ -83,10 +49,10 @@ class CallbackExecutionStatusPollPolicy(ExecutionStatusPollPolicyABC):
 class ExecutionStatusPoller:
     """Polling engine for queued/running/terminal execution statuses."""
 
-    def run(self, execution_id: str, policy: ExecutionStatusPollPolicyABC) -> None:
+    def run(self, execution_id: str, policy: CallbackExecutionStatusPollPolicy) -> None:
         previous_status = ExecutionStatus.QUEUED
         while True:
-            time.sleep(policy.poll_interval_seconds)
+            time.sleep(policy.poll_interval_seconds_value)
             try:
                 status_response = policy.poll_status(execution_id)
             except Exception as error:

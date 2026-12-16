@@ -12,9 +12,8 @@ from __future__ import annotations
 
 import logging
 import threading
-import time
-from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
+from abc import ABC
+from dataclasses import dataclass, field, replace
 from enum import Enum, auto
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -42,8 +41,6 @@ class ViewerInstance:
     port: int
     visualizer: VisualizerProcessManager
     state: ViewerState = ViewerState.LAUNCHING
-    created_at: float = field(default_factory=time.time)
-    last_used: float = field(default_factory=time.time)
     queued_images: int = 0
     processed_images: int = 0
     error_message: Optional[str] = None
@@ -63,15 +60,8 @@ VisualizerFactory = Callable[[], VisualizerProcessManager]
 class ViewerReuseAdmissionABC(ABC):
     """Caller-owned constraints admitted inside atomic viewer acquisition."""
 
-    @abstractmethod
     def require_reusable(self, visualizer: VisualizerProcessManager) -> None:
         """Raise without changing the existing instance when reuse is forbidden."""
-
-
-class HealthyViewerReuseAdmission(ViewerReuseAdmissionABC):
-    """Generic callers require health but declare no application launch settings."""
-
-    def require_reusable(self, visualizer: VisualizerProcessManager) -> None:
         pass
 
 
@@ -138,7 +128,7 @@ class ViewerStateManager:
         wait_for_ready: bool = True,
         ready_timeout: float = 30.0,
         *,
-        reuse_admission: ViewerReuseAdmissionABC = HealthyViewerReuseAdmission(),
+        reuse_admission: ViewerReuseAdmissionABC = ViewerReuseAdmissionABC(),
     ) -> Tuple[VisualizerProcessManager, bool]:
         """
         Atomically get existing viewer or create a new one.
@@ -172,7 +162,6 @@ class ViewerStateManager:
             if existing is not None:
                 if existing.is_healthy:
                     reuse_admission.require_reusable(existing.visualizer)
-                    existing.last_used = time.time()
                     logger.debug(
                         "ViewerStateManager: Reusing existing %s viewer on port %d (state=%s)",
                         viewer_type,
@@ -298,7 +287,6 @@ class ViewerStateManager:
         with self._lock:
             instance = self._viewers.get(key)
             if instance and instance.is_healthy:
-                instance.last_used = time.time()
                 return instance.visualizer
             return None
 
@@ -407,18 +395,7 @@ class ViewerStateManager:
         """Get list of all managed viewers (copy)."""
         with self._lock:
             return [
-                ViewerInstance(
-                    viewer_type=v.viewer_type,
-                    port=v.port,
-                    visualizer=v.visualizer,
-                    state=v.state,
-                    created_at=v.created_at,
-                    last_used=v.last_used,
-                    queued_images=v.queued_images,
-                    processed_images=v.processed_images,
-                    error_message=v.error_message,
-                    metadata=dict(v.metadata),
-                )
+                replace(v, metadata=dict(v.metadata))
                 for v in self._viewers.values()
             ]
 
@@ -464,7 +441,7 @@ def get_or_create_viewer(
     wait_for_ready: bool = True,
     ready_timeout: float = 30.0,
     *,
-    reuse_admission: ViewerReuseAdmissionABC = HealthyViewerReuseAdmission(),
+    reuse_admission: ViewerReuseAdmissionABC = ViewerReuseAdmissionABC(),
 ) -> Tuple[VisualizerProcessManager, bool]:
     """
     Convenience function for atomic viewer get-or-create.
