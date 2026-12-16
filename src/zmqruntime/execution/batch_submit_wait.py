@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Awaitable, Callable, Dict, Generic, Sequence, TypeVar
 
@@ -11,68 +10,7 @@ TJob = TypeVar("TJob")
 
 
 @dataclass(frozen=True)
-class SubmittedBatchJob(Generic[TJob]):
-    """Job accepted by remote system."""
-
-    job: TJob
-    submission_id: str
-
-
-class BatchSubmitWaitPolicyABC(ABC, Generic[TJob]):
-    """Policy boundary for batch orchestration behavior."""
-
-    @abstractmethod
-    async def submit(self, job: TJob) -> str:
-        """Submit one job and return submission id."""
-
-    @abstractmethod
-    async def wait(self, submission_id: str, job: TJob) -> None:
-        """Wait for completion of one submitted job."""
-
-    @abstractmethod
-    def job_key(self, job: TJob) -> str:
-        """Stable key for artifact/result mapping."""
-
-    @property
-    def fail_fast_submit(self) -> bool:
-        return True
-
-    @property
-    def fail_fast_wait(self) -> bool:
-        return True
-
-    def on_submit_start(self, job: TJob, index: int, total: int) -> None:
-        pass
-
-    def on_submit_success(
-        self, job: TJob, submission_id: str, index: int, total: int
-    ) -> None:
-        pass
-
-    def on_submit_error(
-        self, job: TJob, error: Exception, index: int, total: int
-    ) -> None:
-        pass
-
-    def on_wait_start(self, job: TJob, index: int, total: int) -> None:
-        pass
-
-    def on_wait_success(
-        self, job: TJob, submission_id: str, index: int, total: int
-    ) -> None:
-        pass
-
-    def on_wait_error(
-        self, job: TJob, error: Exception, index: int, total: int
-    ) -> None:
-        pass
-
-    def on_wait_finally(self, job: TJob, index: int, total: int) -> None:
-        pass
-
-
-@dataclass(frozen=True)
-class CallbackBatchSubmitWaitPolicy(BatchSubmitWaitPolicyABC[TJob], Generic[TJob]):
+class CallbackBatchSubmitWaitPolicy(Generic[TJob]):
     """Callback-backed policy implementation."""
 
     submit_fn: Callable[[TJob], Awaitable[str]]
@@ -96,14 +34,6 @@ class CallbackBatchSubmitWaitPolicy(BatchSubmitWaitPolicyABC[TJob], Generic[TJob
 
     def job_key(self, job: TJob) -> str:
         return self.job_key_fn(job)
-
-    @property
-    def fail_fast_submit(self) -> bool:
-        return self.fail_fast_submit_value
-
-    @property
-    def fail_fast_wait(self) -> bool:
-        return self.fail_fast_wait_value
 
     def on_submit_start(self, job: TJob, index: int, total: int) -> None:
         if self.on_submit_start_fn is not None:
@@ -148,37 +78,34 @@ class BatchSubmitWaitEngine(Generic[TJob]):
     async def run(
         self,
         jobs: Sequence[TJob],
-        policy: BatchSubmitWaitPolicyABC[TJob],
+        policy: CallbackBatchSubmitWaitPolicy[TJob],
     ) -> Dict[str, str]:
-        submitted_jobs: list[SubmittedBatchJob[TJob]] = []
+        submitted_jobs: list[tuple[TJob, str]] = []
         submit_total = len(jobs)
         for submit_index, job in enumerate(jobs, start=1):
             policy.on_submit_start(job, submit_index, submit_total)
             try:
                 submission_id = await policy.submit(job)
-                submitted_jobs.append(
-                    SubmittedBatchJob(job=job, submission_id=submission_id)
-                )
+                submitted_jobs.append((job, submission_id))
                 policy.on_submit_success(job, submission_id, submit_index, submit_total)
             except Exception as error:
                 policy.on_submit_error(job, error, submit_index, submit_total)
-                if policy.fail_fast_submit:
+                if policy.fail_fast_submit_value:
                     raise
 
         artifacts: Dict[str, str] = {}
         wait_total = len(submitted_jobs)
-        for wait_index, submitted in enumerate(submitted_jobs, start=1):
-            job = submitted.job
+        for wait_index, (job, submission_id) in enumerate(submitted_jobs, start=1):
             policy.on_wait_start(job, wait_index, wait_total)
             try:
-                await policy.wait(submitted.submission_id, job)
-                artifacts[policy.job_key(job)] = submitted.submission_id
+                await policy.wait(submission_id, job)
+                artifacts[policy.job_key(job)] = submission_id
                 policy.on_wait_success(
-                    job, submitted.submission_id, wait_index, wait_total
+                    job, submission_id, wait_index, wait_total
                 )
             except Exception as error:
                 policy.on_wait_error(job, error, wait_index, wait_total)
-                if policy.fail_fast_wait:
+                if policy.fail_fast_wait_value:
                     raise
             finally:
                 policy.on_wait_finally(job, wait_index, wait_total)

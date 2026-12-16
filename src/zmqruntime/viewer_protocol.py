@@ -302,22 +302,15 @@ ViewerBatchMessageExtraInput: TypeAlias = (
 )
 
 
-class ViewerBatchMessageExtraPayload(dict[str, ViewerWireValue]):
-    """Normalized extra fields for a viewer batch message."""
-
-    @classmethod
-    def from_mapping(
-        cls,
-        values: ViewerBatchMessageExtraInput,
-    ) -> "ViewerBatchMessageExtraPayload":
-        if values is None:
-            return cls()
-        return cls(
-            ViewerWirePayload.mapping(
-                values,
-                context="viewer batch message extra",
-            )
-        )
+def _normalize_batch_message_extra(
+    values: ViewerBatchMessageExtraInput,
+) -> dict[str, ViewerWireValue]:
+    if values is None:
+        return {}
+    return ViewerWirePayload.mapping(
+        values,
+        context="viewer batch message extra",
+    )
 
 
 @dataclass(frozen=True)
@@ -389,10 +382,6 @@ class ViewerSourceSpatialDomainPayload:
                 f"{source_label} field {field_name!r} must have exactly two values, got {value!r}."
             )
         return int(value[0]), int(value[1])
-
-
-class ViewerBatchMessageWirePayload(dict[str, ViewerWireValue]):
-    """Normalized wire envelope for a complete viewer batch message."""
 
 
 def viewer_wire_key(field: str | Enum) -> str:
@@ -584,7 +573,7 @@ class ViewerComponentMetadataPayload:
         )
 
 
-class ViewerBatchMessagePayload(ViewerBatchMessageWirePayload):
+class ViewerBatchMessagePayload(dict[str, ViewerWireValue]):
     """Shared wire payload sent to blocking viewer stream servers."""
 
     @classmethod
@@ -626,7 +615,7 @@ class ViewerBatchMessagePayload(ViewerBatchMessageWirePayload):
             }
         )
         payload.update(component_metadata.component_metadata_wire_mapping())
-        payload.update(ViewerBatchMessageExtraPayload.from_mapping(extra))
+        payload.update(_normalize_batch_message_extra(extra))
         return cls(
             ViewerWirePayload.mapping(
                 payload,
@@ -685,25 +674,6 @@ class ViewerControlReplyPayload:
 
 
 @dataclass(frozen=True)
-class ViewerAckResponsePayload:
-    """Validated mapping returned by a blocking viewer stream REP socket."""
-
-    payload: Mapping[str, ViewerWireValue]
-
-    @classmethod
-    def from_wire(cls, payload) -> "ViewerAckResponsePayload":
-        if not isinstance(payload, Mapping):
-            raise TypeError(f"Viewer ack response must be a mapping, got {type(payload).__name__}.")
-        return cls(payload)
-
-    def to_wire_mapping(self) -> dict[str, ViewerWireValue]:
-        return ViewerWirePayload.mapping(
-            self.payload,
-            context="viewer ack response",
-        )
-
-
-@dataclass(frozen=True)
 class ViewerAckPolicy:
     """REQ/REP ack contract for a blocking streaming viewer."""
 
@@ -718,18 +688,26 @@ class ViewerAckPolicy:
         port: int,
     ) -> dict[str, ViewerWireValue]:
         try:
-            ack_response = ViewerAckResponsePayload.from_wire(socket.recv_json())
+            raw_payload: object = socket.recv_json()
         except zmq.Again as exc:
             cleanup()
             raise TimeoutError(
                 f"Timed out waiting {self.timeout_ms}ms for {self.viewer_name} ack on port {port}"
             ) from exc
+        if not isinstance(raw_payload, Mapping):
+            raise TypeError(
+                f"Viewer ack response must be a mapping, got {type(raw_payload).__name__}."
+            )
+        payload = ViewerWirePayload.mapping(
+            raw_payload,
+            context="viewer ack response",
+        )
         try:
-            self.require_success(ack_response.payload)
+            self.require_success(payload)
         except Exception:
             cleanup()
             raise
-        return ack_response.to_wire_mapping()
+        return payload
 
     def status(self, ack_response: Mapping[str, ViewerWireValue]) -> str:
         if ViewerControlResponseField.STATUS.value not in ack_response:
