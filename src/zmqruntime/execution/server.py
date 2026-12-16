@@ -9,7 +9,7 @@ import queue
 import threading
 import time
 import uuid
-from abc import ABC, abstractmethod
+from abc import abstractmethod
 from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
@@ -48,7 +48,7 @@ logger = logging.getLogger(__name__)
 ControlHandler = Callable[[dict[str, Any]], dict[str, Any]]
 
 
-class ExecutionServer(ZMQServer, ABC):
+class ExecutionServer(ZMQServer):
     """Queue-based execution server with progress streaming."""
 
     _server_type = "execution"

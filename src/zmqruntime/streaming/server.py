@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import time
-from abc import ABC, abstractmethod
+from abc import abstractmethod
 from dataclasses import replace
 from multiprocessing import shared_memory
 from typing import Any
@@ -25,7 +25,7 @@ from zmqruntime.server import ZMQServer
 logger = logging.getLogger(__name__)
 
 
-class StreamingVisualizerServer(ZMQServer, ABC):
+class StreamingVisualizerServer(ZMQServer):
     """Streaming server that receives and displays images."""
 
     _server_role = ServerRole.VIEWER

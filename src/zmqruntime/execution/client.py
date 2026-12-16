@@ -6,7 +6,7 @@ import logging
 import pickle
 import threading
 import uuid
-from abc import ABC, abstractmethod
+from abc import abstractmethod
 from dataclasses import replace
 from typing import Generic, TypeVar
 
@@ -46,7 +46,7 @@ TaskT = TypeVar("TaskT")
 ConfigT = TypeVar("ConfigT")
 
 
-class ExecutionClient(ZMQClient, ABC, Generic[TaskT, ConfigT]):
+class ExecutionClient(ZMQClient, Generic[TaskT, ConfigT]):
     """Execution client with progress streaming."""
 
     def __init__(

@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 class GlobalAckListener:
     """Singleton listener for acknowledgment messages from visualizers."""
 
-    _instance: Optional["GlobalAckListener"] = None
+    _instance: Optional[GlobalAckListener] = None
     _lock = threading.Lock()
 
     def __new__(cls):

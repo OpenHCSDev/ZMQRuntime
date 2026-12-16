@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import logging
 import pickle
-import platform
 import subprocess
+import sys
 import threading
 import time
 from abc import ABC, abstractmethod
@@ -340,8 +340,18 @@ class ZMQServer(ABC):
     def kill_processes_on_port(port):
         killed = 0
         try:
-            system = platform.system()
-            if system in ["Linux", "Darwin"]:
+            if sys.platform == "win32":
+                result = subprocess.run(
+                    ["netstat", "-ano"], capture_output=True, text=True, timeout=2
+                )
+                for line in result.stdout.split("\n"):
+                    if f":{port}" in line and "LISTENING" in line:
+                        try:
+                            subprocess.run(["taskkill", "/PID", line.split()[-1]], timeout=1)
+                            killed += 1
+                        except Exception:
+                            pass
+            else:
                 result = subprocess.run(
                     ["lsof", "-ti", f"TCP:{port}", "-sTCP:LISTEN"],
                     capture_output=True,
@@ -352,17 +362,6 @@ class ZMQServer(ABC):
                     for pid in result.stdout.strip().split("\n"):
                         try:
                             subprocess.run(["kill", "-9", pid], timeout=1)
-                            killed += 1
-                        except Exception:
-                            pass
-            elif system == "Windows":
-                result = subprocess.run(
-                    ["netstat", "-ano"], capture_output=True, text=True, timeout=2
-                )
-                for line in result.stdout.split("\n"):
-                    if f":{port}" in line and "LISTENING" in line:
-                        try:
-                            subprocess.run(["taskkill", "/PID", line.split()[-1]], timeout=1)
                             killed += 1
                         except Exception:
                             pass

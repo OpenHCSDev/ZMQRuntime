@@ -202,12 +202,12 @@ class ProcessIdentity(WireMessage):
     create_time: float
 
     @classmethod
-    def current(cls) -> "ProcessIdentity":
+    def current(cls) -> ProcessIdentity:
         process = psutil.Process()
         return cls(pid=process.pid, create_time=process.create_time())
 
     @classmethod
-    def for_pid(cls, pid: int) -> "ProcessIdentity":
+    def for_pid(cls, pid: int) -> ProcessIdentity:
         """Capture the OS creation time at the process-handle boundary."""
         process = psutil.Process(pid)
         return cls(pid=process.pid, create_time=process.create_time())
@@ -217,12 +217,17 @@ class ProcessIdentity(WireMessage):
 
         return self == self.current()
 
+    def _matches_process(self, process: psutil.Process) -> bool:
+        """Whether ``process`` still refers to this exact OS incarnation."""
+
+        return process.create_time() == self.create_time
+
     def is_alive(self) -> bool | None:
         """Return exact local liveness, or unknown when access is denied."""
 
         try:
             process = psutil.Process(self.pid)
-            if process.create_time() != self.create_time:
+            if not self._matches_process(process):
                 return False
             return process.is_running() and process.status() != psutil.STATUS_ZOMBIE
         except psutil.NoSuchProcess:
@@ -240,7 +245,7 @@ class ProcessIdentity(WireMessage):
         discovery rather than publishing an incomplete resource observation.
         """
         process = psutil.Process(self.pid)
-        if process.create_time() != self.create_time:
+        if not self._matches_process(process):
             raise psutil.NoSuchProcess(self.pid, msg="Process incarnation changed")
         if sys.platform != "linux":
             children = tuple(process.children(recursive=recursive))
@@ -308,7 +313,7 @@ class ProcessIdentity(WireMessage):
         samples: dict[ProcessIdentity, float] = {}
         try:
             process = psutil.Process(self.pid)
-            if process.create_time() != self.create_time:
+            if not self._matches_process(process):
                 return samples
             processes = (process, *self.descendants())
             for current in processes:
@@ -342,7 +347,7 @@ class ProcessIdentity(WireMessage):
         )
         try:
             process = psutil.Process(self.pid)
-            if process.create_time() != self.create_time:
+            if not self._matches_process(process):
                 return True
             if not process.is_running() or process.status() == psutil.STATUS_ZOMBIE:
                 return True
@@ -479,6 +484,11 @@ class ControlRequestHeader:
 
     def to_wire_payload(self) -> bytes:
         return pickle.dumps(self.to_dict())
+
+    def validate(self) -> str | None:
+        """Return an error description when this control request is invalid."""
+
+        return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -692,9 +702,6 @@ class StatusRequest(ControlRequestHeader):
     message_type: ControlMessageType = field(default=ControlMessageType.STATUS, init=False)
     execution_id: Optional[str] = None
 
-    def validate(self):
-        return None
-
 
 @dataclass(frozen=True, slots=True)
 class CancelRequest(ControlRequestHeader):
@@ -712,19 +719,15 @@ class ProgressRegistrationRequest(ControlRequestHeader):
     )
     client_id: str
 
-    def validate(self):
+    def validate(self) -> str | None:
         return "Missing client_id" if not self.client_id else None
 
 
 @dataclass(frozen=True, slots=True)
-class ProgressUnregistrationRequest(ControlRequestHeader):
+class ProgressUnregistrationRequest(ProgressRegistrationRequest):
     message_type: ControlMessageType = field(
         default=ControlMessageType.UNREGISTER_PROGRESS, init=False
     )
-    client_id: str
-
-    def validate(self):
-        return "Missing client_id" if not self.client_id else None
 
 
 class ControlResponse(WireMessage):
@@ -743,7 +746,7 @@ class ControlErrorResponse(TypedWireMessage, ControlResponse):
     status: ResponseType = ResponseType.ERROR
 
     @classmethod
-    def from_exception(cls, error: Exception) -> "ControlErrorResponse":
+    def from_exception(cls, error: Exception) -> ControlErrorResponse:
         """Create a control failure from the exception owned by dispatch."""
 
         return cls(message=str(error))
@@ -879,7 +882,7 @@ class ProcessResourceUsage(WireMessage):
     cpu_percent: float
 
     @classmethod
-    def current(cls) -> Optional["ProcessResourceUsage"]:
+    def current(cls) -> Optional[ProcessResourceUsage]:
         """Sample the current process when resource inspection is available."""
 
         try:
@@ -923,8 +926,8 @@ class EndpointApplication(WireMessage):
 
     def compatibility_with(
         self,
-        observed: "EndpointApplication | None",
-    ) -> "EndpointApplicationCompatibility":
+        observed: EndpointApplication | None,
+    ) -> EndpointApplicationCompatibility:
         """Compare one observed endpoint with this declared application."""
 
         return EndpointApplicationCompatibility(expected=self, observed=observed)
@@ -984,14 +987,14 @@ class EndpointAudience(ABC, metaclass=AutoRegisterMeta):
     wire_name: ClassVar[Optional[str]] = None
 
     @classmethod
-    def of_persistent(cls, persistent: bool) -> "type[EndpointAudience]":
+    def of_persistent(cls, persistent: bool) -> type[EndpointAudience]:
         """A persistent server outlives its client, so other sessions may use it."""
 
         return AnySessionAudience if persistent else OwnerOnlyAudience
 
     @classmethod
     @abstractmethod
-    def admits(cls, owner: "ProcessIdentity", client: "ProcessIdentity") -> bool:
+    def admits(cls, owner: ProcessIdentity, client: ProcessIdentity) -> bool:
         """Whether ``client`` may use a server that ``owner`` started."""
 
     @classmethod
@@ -1006,7 +1009,7 @@ class OwnerOnlyAudience(EndpointAudience):
     wire_name = "owner_only"
 
     @classmethod
-    def admits(cls, owner: "ProcessIdentity", client: "ProcessIdentity") -> bool:
+    def admits(cls, owner: ProcessIdentity, client: ProcessIdentity) -> bool:
         return client == owner
 
     @classmethod
@@ -1020,7 +1023,7 @@ class AnySessionAudience(EndpointAudience):
     wire_name = "any_session"
 
     @classmethod
-    def admits(cls, owner: "ProcessIdentity", client: "ProcessIdentity") -> bool:
+    def admits(cls, owner: ProcessIdentity, client: ProcessIdentity) -> bool:
         return True
 
     @classmethod
@@ -1063,7 +1066,7 @@ class EndpointLaunch(WireMessage):
     def by_this_process(
         cls,
         code_root: str,
-        audience: "type[EndpointAudience]",
+        audience: type[EndpointAudience],
     ) -> Self:
         """The launch of an endpoint started by the calling process."""
 
@@ -1074,10 +1077,10 @@ class EndpointLaunch(WireMessage):
         )
 
     @property
-    def audience_type(self) -> "type[EndpointAudience]":
+    def audience_type(self) -> type[EndpointAudience]:
         return EndpointAudience.__registry__[self.audience]
 
-    def refusal(self, client: "EndpointLaunch") -> Optional[str]:
+    def refusal(self, client: EndpointLaunch) -> Optional[str]:
         """Why a client launched as ``client`` may not use this server, if so."""
 
         if self.code_root != client.code_root:
@@ -1200,7 +1203,7 @@ class ImageTransferIdentity(WireMessage):
             raise ValueError("Image transfer requires a nonempty image ID")
 
     @classmethod
-    def from_item(cls, data: Mapping[str, Any]) -> "ImageTransferIdentity | None":
+    def from_item(cls, data: Mapping[str, Any]) -> ImageTransferIdentity | None:
         """Untracked control items have no image identity; tracked items require a route."""
         if data.get("image_id") is None:
             return None

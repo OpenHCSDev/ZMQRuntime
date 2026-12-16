@@ -7,7 +7,7 @@ from dataclasses import dataclass, field, fields
 from enum import Enum
 from math import isfinite
 from numbers import Integral, Real
-from typing import TYPE_CHECKING, TypeAlias, Union
+from typing import TYPE_CHECKING, TypeAlias
 
 import zmq
 from typing_extensions import Self
@@ -164,11 +164,47 @@ class ViewerControlMessageType(Enum):
         return f"{self.value}_ack"
 
 
+def _accept_viewer_status(
+    _viewer_name: str,
+    _ack_response: Mapping[str, ViewerWireValue],
+) -> None:
+    return None
+
+
 class ViewerProtocolStatus(Enum):
     """Control and stream-reply status values shared by viewer servers."""
 
-    SUCCESS = "success"
-    ERROR = "error"
+    _require_success: Callable[[str, Mapping[str, ViewerWireValue]], None]
+
+    def __new__(
+        cls,
+        wire_value: str,
+        require_success: Callable[[str, Mapping[str, ViewerWireValue]], None] = _accept_viewer_status,
+    ) -> ViewerProtocolStatus:
+        member = object.__new__(cls)
+        member._value_ = wire_value
+        member._require_success = require_success
+        return member
+
+    SUCCESS = ("success", _accept_viewer_status)
+    ERROR = ("error", lambda viewer_name, ack_response: _raise_viewer_rejection(viewer_name, ack_response))
+
+    def require_success(
+        self,
+        viewer_name: str,
+        ack_response: Mapping[str, ViewerWireValue],
+    ) -> None:
+        """Enforce this reply status for ``viewer_name``."""
+
+        self._require_success(viewer_name, ack_response)
+
+
+def _raise_viewer_rejection(
+    viewer_name: str,
+    ack_response: Mapping[str, ViewerWireValue],
+) -> None:
+    detail = ack_response.get(ViewerControlResponseField.MESSAGE.value, ack_response)
+    raise RuntimeError(f"{viewer_name} rejected stream batch: {detail}")
 
 
 class ViewerControlResponseField(str, Enum):
@@ -290,9 +326,7 @@ ViewerBatchItemWireMapping: TypeAlias = Mapping[
     str | ViewerBatchItemWireField,
     ViewerWireRawValue,
 ]
-ViewerBatchMessageImages: TypeAlias = Sequence[
-    Union["ViewerBatchItemPayload", ViewerWireRawMapping]
-]
+ViewerBatchMessageImages: TypeAlias = Sequence["ViewerBatchItemPayload"]
 ViewerBatchMessageExtraInput: TypeAlias = (
     Mapping[
         str | ViewerBatchWireField | ViewerBatchContextWireField,
@@ -326,7 +360,7 @@ class ViewerSourceSpatialDomainPayload:
         payload: ViewerWireMapping,
         *,
         source_label: str,
-    ) -> "ViewerSourceSpatialDomainPayload":
+    ) -> ViewerSourceSpatialDomainPayload:
         return cls(
             origin_yx=cls._optional_pair(
                 payload,
@@ -437,7 +471,7 @@ class ViewerBatchItemPayload:
         metadata: ViewerWireMapping,
         producer_identity: ViewerWireMapping,
         image_id: str,
-    ) -> "ViewerBatchItemPayload":
+    ) -> ViewerBatchItemPayload:
         fields = ViewerWirePayload.mapping(
             item_payload,
             context="viewer batch item payload",
@@ -496,7 +530,7 @@ class ViewerComponentMetadataPayload:
     def from_wire_mapping(
         cls,
         payload: ViewerWireMapping,
-    ) -> "ViewerComponentMetadataPayload":
+    ) -> ViewerComponentMetadataPayload:
         return cls(
             component_names_metadata=cls._required_mapping(
                 payload,
@@ -512,7 +546,7 @@ class ViewerComponentMetadataPayload:
     def from_optional_wire_mapping(
         cls,
         payload: ViewerWireMapping,
-    ) -> "ViewerComponentMetadataPayload | None":
+    ) -> ViewerComponentMetadataPayload | None:
         names_key = ViewerBatchWireField.COMPONENT_NAMES_METADATA.value
         domain_key = ViewerBatchWireField.COMPONENT_VALUE_DOMAIN.value
         if names_key not in payload and domain_key not in payload:
@@ -581,33 +615,18 @@ class ViewerBatchMessagePayload(dict[str, ViewerWireValue]):
         cls,
         *,
         images: ViewerBatchMessageImages,
-        display_payload: ViewerBatchDisplayPayload | ViewerWireMapping,
+        display_payload: ViewerBatchDisplayPayload,
         component_metadata: ViewerComponentMetadataPayload,
         timestamp: float,
         extra: ViewerBatchMessageExtraInput = None,
-    ) -> "ViewerBatchMessagePayload":
+    ) -> ViewerBatchMessagePayload:
         payload = cls(
             {
                 ViewerBatchWireField.TYPE.value: ViewerBatchMessageType.BATCH.value,
                 ViewerBatchWireField.IMAGES.value: [
-                    (
-                        image.to_wire_mapping()
-                        if isinstance(image, ViewerBatchItemPayload)
-                        else ViewerWirePayload.mapping(
-                            image,
-                            context=f"viewer batch message image[{index}]",
-                        )
-                    )
-                    for index, image in enumerate(images)
+                    image.to_wire_mapping() for image in images
                 ],
-                ViewerBatchWireField.DISPLAY_CONFIG.value: (
-                    display_payload.to_wire_mapping()
-                    if isinstance(display_payload, ViewerBatchDisplayPayload)
-                    else ViewerWirePayload.mapping(
-                        display_payload,
-                        context="viewer batch display payload",
-                    )
-                ),
+                ViewerBatchWireField.DISPLAY_CONFIG.value: display_payload.to_wire_mapping(),
                 ViewerBatchWireField.TIMESTAMP.value: ViewerWirePayload.value(
                     timestamp,
                     context="viewer batch timestamp",
@@ -719,15 +738,10 @@ class ViewerAckPolicy:
 
     def require_success(self, ack_response: Mapping[str, ViewerWireValue]) -> None:
         status = self.status(ack_response)
-        if status == ViewerProtocolStatus.SUCCESS.value:
-            return
-        if status != ViewerProtocolStatus.ERROR.value:
+        try:
+            protocol_status = ViewerProtocolStatus(status)
+        except ValueError as exc:
             raise ValueError(
                 f"{self.viewer_name} ack response has unknown status {status!r}: {ack_response}"
-            )
-
-        if ViewerControlResponseField.MESSAGE.value in ack_response:
-            detail = ack_response[ViewerControlResponseField.MESSAGE.value]
-        else:
-            detail = ack_response
-        raise RuntimeError(f"{self.viewer_name} rejected stream batch: {detail}")
+            ) from exc
+        protocol_status.require_success(self.viewer_name, ack_response)
