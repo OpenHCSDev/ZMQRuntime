@@ -2,6 +2,7 @@ import json
 from types import MappingProxyType
 
 import pytest
+import zmq
 
 from zmqruntime import TransportEndpoint, TransportMode, ZMQConfig
 from zmqruntime.messages import (
@@ -43,7 +44,9 @@ def test_native_viewport_declaration_owns_json_round_trip():
 def test_wire_owner_retains_self_and_cooperative_new_leaf(audit_first):
     from dataclasses import dataclass
     from typing import get_type_hints
+
     from typing_extensions import Self
+
     from zmqruntime.viewer_protocol import ViewerDeclaredWireValue
 
     observations = []
@@ -194,7 +197,6 @@ class _TestStreamingVisualizerServer(StreamingVisualizerServer):
         del image_data, metadata
 
 
-
 def test_streaming_server_inheritance_owns_viewer_process_usage(monkeypatch):
     usage = ProcessResourceUsage(memory_mb=12.5, cpu_percent=3.0)
     monkeypatch.setattr(
@@ -302,3 +304,72 @@ def test_viewer_wire_payload_rejects_unsupported_objects_with_context():
             {"bad": Unsupported()},
             context="viewer batch item metadata",
         )
+
+
+def test_viewer_ack_policy_shares_socket_timeout_owner_and_bounds_live_req_rep() -> None:
+    from zmqruntime.timeouts import SocketTimeoutOwner
+    from zmqruntime.viewer_protocol import ViewerAckPolicy
+
+    assert issubclass(ViewerAckPolicy, SocketTimeoutOwner)
+    assert ViewerAckPolicy.apply_socket_options is SocketTimeoutOwner.apply_socket_options
+
+    policy = ViewerAckPolicy(viewer_name="Fiji", timeout_ms=40)
+    ctx = zmq.Context()
+    rep = ctx.socket(zmq.REP)
+    rep.setsockopt(zmq.LINGER, 0)
+    port = rep.bind_to_random_port("tcp://127.0.0.1")
+
+    req = ctx.socket(zmq.REQ)
+    try:
+        policy.apply_socket_options(req)
+        assert req.getsockopt(zmq.LINGER) == 0
+        assert req.getsockopt(zmq.IMMEDIATE) == 0
+        assert req.getsockopt(zmq.SNDTIMEO) == 40
+        assert req.getsockopt(zmq.RCVTIMEO) == 40
+
+        req.connect(f"tcp://127.0.0.1:{port}")
+        req.send_json({"type": "image_batch"})
+        assert rep.recv_json() == {"type": "image_batch"}
+
+        cleanup_calls: list[str] = []
+        with pytest.raises(TimeoutError, match="Timed out waiting 40ms for Fiji ack"):
+            policy.receive(req, lambda: cleanup_calls.append("cleaned"), port=port)
+        assert cleanup_calls == ["cleaned"]
+    finally:
+        req.close()
+        rep.close()
+        ctx.term()
+
+
+def test_viewer_ack_policy_validates_live_rep_success_and_error_cleanup() -> None:
+    from zmqruntime.viewer_protocol import ViewerAckPolicy
+
+    policy = ViewerAckPolicy(viewer_name="Napari", timeout_ms=500)
+    ctx = zmq.Context()
+    rep = ctx.socket(zmq.REP)
+    rep.setsockopt(zmq.LINGER, 0)
+    port = rep.bind_to_random_port("tcp://127.0.0.1")
+
+    req = ctx.socket(zmq.REQ)
+    try:
+        policy.apply_socket_options(req)
+        req.connect(f"tcp://127.0.0.1:{port}")
+
+        cleanup_calls: list[str] = []
+        req.send_json({"batch": 1})
+        assert rep.recv_json() == {"batch": 1}
+        rep.send_json({"status": "success", "processed": 1})
+        ack = policy.receive(req, lambda: cleanup_calls.append("cleaned"), port=port)
+        assert policy.status(ack) == "success"
+        assert cleanup_calls == []
+
+        req.send_json({"batch": 2})
+        assert rep.recv_json() == {"batch": 2}
+        rep.send_json({"status": "error", "message": "bad dtype"})
+        with pytest.raises(RuntimeError, match="Napari rejected stream batch: bad dtype"):
+            policy.receive(req, lambda: cleanup_calls.append("cleaned"), port=port)
+        assert cleanup_calls == ["cleaned"]
+    finally:
+        req.close()
+        rep.close()
+        ctx.term()

@@ -136,6 +136,7 @@ __all__ = (
                 "OperationCancellation",
                 "OperationDeadline",
                 "OperationTimeoutError",
+                "SocketTimeoutOwner",
             ),
             ".transport": (
                 "DataControlPortPair",

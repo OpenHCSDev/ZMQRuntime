@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import threading
 import time
-from math import ceil, isfinite
 from dataclasses import dataclass
+from math import ceil, isfinite
+
+import zmq
 
 
 class OperationTimeoutError(TimeoutError):
@@ -22,8 +24,29 @@ class OperationCancellation(threading.Event):
         return self.is_set()
 
 
+class SocketTimeoutOwner:
+    """Nominal provider for millisecond-bounded ZeroMQ request sockets."""
+
+    __slots__ = ()
+    timeout_ms: int
+
+    def apply_socket_options(
+        self,
+        socket: zmq.Socket,
+        *,
+        immediate: bool = False,
+    ) -> None:
+        """Apply non-lingering send and receive bounds to ``socket``."""
+
+        socket.setsockopt(zmq.LINGER, 0)
+        if immediate:
+            socket.setsockopt(zmq.IMMEDIATE, 1)
+        socket.setsockopt(zmq.SNDTIMEO, self.timeout_ms)
+        socket.setsockopt(zmq.RCVTIMEO, self.timeout_ms)
+
+
 @dataclass(frozen=True, slots=True)
-class OperationDeadline:
+class OperationDeadline(SocketTimeoutOwner):
     """One monotonic timeout budget spanning a multi-phase operation."""
 
     operation: str
@@ -87,6 +110,14 @@ class OperationDeadline:
         """Return positive remaining milliseconds for a downstream boundary."""
 
         return max(1, int(self.remaining_seconds() * 1000))
+
+    def remaining_milliseconds_or_zero(self) -> int:
+        """Return non-negative remaining milliseconds without raising."""
+
+        remaining = self.remaining_seconds_or_zero()
+        if remaining <= 0:
+            return 0
+        return max(1, int(remaining * 1000))
 
     def cap_seconds(self, timeout: float) -> float:
         """Limit an inactivity timeout by this operation's remaining budget."""
