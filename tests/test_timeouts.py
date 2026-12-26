@@ -2,11 +2,13 @@ import time
 from threading import Timer
 
 import pytest
+import zmq
 
 from zmqruntime import OperationCancellation
 from zmqruntime.timeouts import (
     OperationDeadline,
     OperationTimeoutError,
+    SocketTimeoutOwner,
 )
 
 
@@ -46,3 +48,23 @@ def test_operation_deadline_rejects_non_positive_budgets(timeout_ms: int) -> Non
             timeout_ms,
             operation="test operation",
         )
+
+
+def test_operation_deadline_inherits_socket_timeout_owner_provider() -> None:
+    assert issubclass(OperationDeadline, SocketTimeoutOwner)
+    assert OperationDeadline.apply_socket_options is SocketTimeoutOwner.apply_socket_options
+
+    deadline = OperationDeadline.after_milliseconds(175, operation="control probe")
+    assert 0 < deadline.remaining_milliseconds_or_zero() <= 175
+
+    ctx = zmq.Context()
+    sock = ctx.socket(zmq.REQ)
+    try:
+        deadline.apply_socket_options(sock, immediate=True)
+        assert sock.getsockopt(zmq.LINGER) == 0
+        assert sock.getsockopt(zmq.IMMEDIATE) == 1
+        assert sock.getsockopt(zmq.SNDTIMEO) == 175
+        assert sock.getsockopt(zmq.RCVTIMEO) == 175
+    finally:
+        sock.close()
+        ctx.term()

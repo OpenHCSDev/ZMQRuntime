@@ -528,33 +528,25 @@ def request_control_ping(
     timeout_ms: int = 500,
 ) -> PongResponse | None:
     """Return the typed control PONG for a data port, or None when unreachable."""
+    if timeout_ms <= 0:
+        return None
     config = config or _default_config
     control_url = get_control_url(port, transport_mode, host=host, config=config)
-    deadline = time.monotonic() + max(0, timeout_ms) / 1000.0
-
-    def remaining_timeout_ms() -> int:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            return 0
-        return max(1, int(remaining * 1000))
+    deadline = OperationDeadline.after_milliseconds(timeout_ms, operation="control ping")
 
     ctx = zmq.Context.instance()
-    sock = None
+    sock = ctx.socket(zmq.REQ)
     try:
-        sock = ctx.socket(zmq.REQ)
-        sock.setsockopt(zmq.LINGER, 0)
-        sock.setsockopt(zmq.IMMEDIATE, 1)
-        sock.setsockopt(zmq.SNDTIMEO, timeout_ms)
-        sock.setsockopt(zmq.RCVTIMEO, timeout_ms)
+        deadline.apply_socket_options(sock, immediate=True)
         sock.connect(control_url)
-        send_timeout_ms = remaining_timeout_ms()
+        send_timeout_ms = deadline.remaining_milliseconds_or_zero()
         if send_timeout_ms <= 0 or not sock.poll(send_timeout_ms, zmq.POLLOUT):
             return None
         sock.send(
             ControlRequestHeader(ControlMessageType.PING).to_wire_payload(),
             flags=zmq.NOBLOCK,
         )
-        receive_timeout_ms = remaining_timeout_ms()
+        receive_timeout_ms = deadline.remaining_milliseconds_or_zero()
         if receive_timeout_ms <= 0 or not sock.poll(
             receive_timeout_ms,
             zmq.POLLIN,
@@ -567,11 +559,7 @@ def request_control_ping(
     except Exception:
         return None
     finally:
-        if sock is not None:
-            try:
-                sock.close(linger=0)
-            except Exception:
-                pass
+        sock.close(linger=0)
 
 
 def wait_for_server_ready(

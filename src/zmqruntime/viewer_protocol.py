@@ -13,6 +13,7 @@ import zmq
 from typing_extensions import Self
 
 from zmqruntime.messages import MessageFields
+from zmqruntime.timeouts import SocketTimeoutOwner
 from zmqruntime.transport import TransportEndpoint
 
 if TYPE_CHECKING:
@@ -693,7 +694,7 @@ class ViewerControlReplyPayload:
 
 
 @dataclass(frozen=True)
-class ViewerAckPolicy:
+class ViewerAckPolicy(SocketTimeoutOwner):
     """REQ/REP ack contract for a blocking streaming viewer."""
 
     viewer_name: str

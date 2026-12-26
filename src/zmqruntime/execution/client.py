@@ -210,10 +210,7 @@ class ExecutionClient(ZMQClient, Generic[TaskT, ConfigT]):
         owns_context = self.zmq_context is None
         ctx = zmq.Context() if owns_context else self.zmq_context
         sock = ctx.socket(zmq.REQ)
-        sock.setsockopt(zmq.LINGER, 0)
-        sock.setsockopt(zmq.IMMEDIATE, 1)
-        sock.setsockopt(zmq.SNDTIMEO, timeout_ms)
-        sock.setsockopt(zmq.RCVTIMEO, timeout_ms)
+        deadline.apply_socket_options(sock, immediate=True)
         control_url = get_zmq_transport_url(
             self.control_port,
             host=self.host,
