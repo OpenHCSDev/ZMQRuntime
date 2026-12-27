@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ratchet:
+    uses: OpenHCSDev/release-ops/.github/workflows/ratchet.yml@344e8c67fddb3553e465f52e7c98586b7153bd37
+    with:
+      release_ops_ref: "344e8c67fddb3553e465f52e7c98586b7153bd37"
+      ratchet_roots: "src"
+
+  matrix:
+    uses: OpenHCSDev/release-ops/.github/workflows/pytest-matrix.yml@344e8c67fddb3553e465f52e7c98586b7153bd37
+    with:
+      release_ops_ref: "344e8c67fddb3553e465f52e7c98586b7153bd37"
+      linux_python_versions: '["3.10", "3.11", "3.12", "3.13"]'
+      cross_os_python_version: "3.12"
+      install_extras: "dev"
+      pytest_args: "tests/"
+      quality_commands: |
+        ruff check src/ --select E9,F63,F7,F82 --output-format=github
+
+  docs:
+    uses: OpenHCSDev/release-ops/.github/workflows/docs-sphinx.yml@344e8c67fddb3553e465f52e7c98586b7153bd37
+    with:
+      release_ops_ref: "344e8c67fddb3553e465f52e7c98586b7153bd37"
+      docs_source_dir: "docs/source"
+      install_extras: "docs"
