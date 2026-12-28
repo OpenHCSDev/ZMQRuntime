@@ -16,9 +16,9 @@ concurrency:
 
 jobs:
   ratchet:
-    uses: OpenHCSDev/release-ops/.github/workflows/ratchet.yml@e651ee5ac1f5bec8edbf024370113663ce2844e9
+    uses: OpenHCSDev/release-ops/.github/workflows/ratchet.yml@4105aa9993670dbf84d03fafd3d01e39028570a1
     with:
-      release_ops_ref: "e651ee5ac1f5bec8edbf024370113663ce2844e9"
+      release_ops_ref: "4105aa9993670dbf84d03fafd3d01e39028570a1"
       ratchet_roots: "src"
 
   linux-tests:
@@ -53,7 +53,7 @@ jobs:
 
       - name: Build, validate wheel, and run fatal Ruff checks
         run: |
-          python -m pip install --upgrade pip build twine "git+https://github.com/OpenHCSDev/release-ops@e651ee5ac1f5bec8edbf024370113663ce2844e9" -e ".[dev]"
+          python -m pip install --upgrade pip build twine "git+https://github.com/OpenHCSDev/release-ops@4105aa9993670dbf84d03fafd3d01e39028570a1" -e ".[dev]"
           rm -rf dist
           python -m build
           release-ops validate-wheel dist/*.whl
@@ -61,8 +61,8 @@ jobs:
           ruff check src/ --select E9,F63,F7,F82 --output-format=github
 
   docs:
-    uses: OpenHCSDev/release-ops/.github/workflows/docs-sphinx.yml@e651ee5ac1f5bec8edbf024370113663ce2844e9
+    uses: OpenHCSDev/release-ops/.github/workflows/docs-sphinx.yml@4105aa9993670dbf84d03fafd3d01e39028570a1
     with:
-      release_ops_ref: "e651ee5ac1f5bec8edbf024370113663ce2844e9"
+      release_ops_ref: "4105aa9993670dbf84d03fafd3d01e39028570a1"
       docs_source_dir: "docs/source"
       install_extras: "docs"
