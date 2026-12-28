@@ -16,9 +16,9 @@ concurrency:
 
 jobs:
   ratchet:
-    uses: OpenHCSDev/release-ops/.github/workflows/ratchet.yml@344e8c67fddb3553e465f52e7c98586b7153bd37
+    uses: OpenHCSDev/release-ops/.github/workflows/ratchet.yml@e651ee5ac1f5bec8edbf024370113663ce2844e9
     with:
-      release_ops_ref: "344e8c67fddb3553e465f52e7c98586b7153bd37"
+      release_ops_ref: "e651ee5ac1f5bec8edbf024370113663ce2844e9"
       ratchet_roots: "src"
 
   linux-tests:
@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -47,13 +47,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
       - name: Build, validate wheel, and run fatal Ruff checks
         run: |
-          python -m pip install --upgrade pip build twine "git+https://github.com/OpenHCSDev/release-ops@344e8c67fddb3553e465f52e7c98586b7153bd37" -e ".[dev]"
+          python -m pip install --upgrade pip build twine "git+https://github.com/OpenHCSDev/release-ops@e651ee5ac1f5bec8edbf024370113663ce2844e9" -e ".[dev]"
           rm -rf dist
           python -m build
           release-ops validate-wheel dist/*.whl
@@ -61,8 +61,8 @@ jobs:
           ruff check src/ --select E9,F63,F7,F82 --output-format=github
 
   docs:
-    uses: OpenHCSDev/release-ops/.github/workflows/docs-sphinx.yml@344e8c67fddb3553e465f52e7c98586b7153bd37
+    uses: OpenHCSDev/release-ops/.github/workflows/docs-sphinx.yml@e651ee5ac1f5bec8edbf024370113663ce2844e9
     with:
-      release_ops_ref: "344e8c67fddb3553e465f52e7c98586b7153bd37"
+      release_ops_ref: "e651ee5ac1f5bec8edbf024370113663ce2844e9"
       docs_source_dir: "docs/source"
       install_extras: "docs"
