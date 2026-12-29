@@ -1,7 +1,21 @@
 """Streaming pattern APIs."""
+
 from __future__ import annotations
 
-from zmqruntime.streaming.process_manager import VisualizerProcessManager
-from zmqruntime.streaming.server import StreamingVisualizerServer
+from python_introspect.public_api import lazy_exports
 
-__all__ = ["StreamingVisualizerServer", "VisualizerProcessManager"]
+__all__ = (
+    *lazy_exports(
+        globals(),
+        {
+            ".process_manager": ("VisualizerProcessManager",),
+            ".server": ("StreamingVisualizerServer",),
+            "..transfer": (
+                "LocalSharedMemoryTransferPayload",
+                "RemoteStreamTransferPayload",
+                "TransferPayload",
+                "TransferredImageItem",
+            ),
+        },
+    ),
+)

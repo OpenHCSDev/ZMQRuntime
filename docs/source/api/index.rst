@@ -7,6 +7,7 @@ API Reference
 
    endpoint_handshake
    viewer_protocol
+   remote_access
 
 zmqruntime exposes a small, focused surface area for ZMQ-based execution
 and streaming. Key classes live in the public package namespace.
