@@ -4,15 +4,19 @@ build-backend = "hatchling.build"
 
 [project]
 name = "zmqruntime"
-version = "0.6.10"
-description = "Generic ZMQ-based distributed execution framework"
-authors = [{name = "Tristan Simas", email = "tristan.simas@mail.mcgill.ca"}]
-license = {text = "MIT"}
+version = "0.7.0"
+description = "Dual-channel ZeroMQ client/server framework with location-transparent remote service and push observation infrastructure"
 readme = "README.md"
 requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [
+    {name = "Tristan Simas", email = "tristan.simas@mail.mcgill.ca"}
+]
+keywords = ["zeromq", "zmq", "ipc", "rpc", "execution", "streaming", "remote-access", "multiprocess"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
@@ -20,22 +24,28 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Topic :: Software Development :: Libraries :: Python Modules",
-    "Topic :: System :: Distributed Computing",
+    "Topic :: System :: Networking",
+    "Topic :: Scientific/Engineering",
 ]
-keywords = ["zmq", "zeromq", "distributed", "execution", "rpc", "messaging"]
 
 dependencies = [
     "annotated-types>=0.7.0",
-    "metaclass-registry>=0.5.3",
-    "numpy>=1.24",
+    "metaclass-registry>=0.5.4",
     "portalocker>=2.8.2",
     "pyzmq>=22.0",
     "psutil>=5.9",
-    "python-introspect>=0.4.8",
-    "typing-extensions>=4.0.0",
+    "python-introspect>=0.5.1",
+    "typing-extensions>=4.14.0",
 ]
 
 [project.optional-dependencies]
+array = [
+    "numpy>=1.24",
+    "arraybridge>=0.5.4",
+]
+remote = [
+    "aiohttp>=3.9",
+]
 docs = [
     "sphinx>=7.0",
     "sphinx-rtd-theme>=2.0",
@@ -46,6 +56,10 @@ dev = [
     "pytest-cov>=4.0",
     "black>=23.0",
     "ruff>=0.1.0",
+    "numpy>=1.24",
+    "arraybridge>=0.5.4",
+    "aiohttp>=3.9",
+    "pydantic>=2.0",
 ]
 
 [project.urls]
@@ -60,6 +74,9 @@ core-metadata-version = "2.4"
 
 [tool.hatch.build.targets.sdist]
 core-metadata-version = "2.4"
+
+[tool.nominal-refactor-advisor]
+public-modules = ["zmqruntime"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

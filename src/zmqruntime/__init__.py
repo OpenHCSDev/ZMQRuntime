@@ -8,7 +8,8 @@ therefore do not pay the zmq/psutil/threading import cost.
 
 from __future__ import annotations
 
-from importlib.metadata import PackageNotFoundError, version as _distribution_version
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as _distribution_version
 
 from python_introspect.public_api import lazy_exports
 
@@ -22,9 +23,7 @@ __all__ = (
     *lazy_exports(
         globals(),
         {
-            ".ack_listener": (
-                "GlobalAckListener",
-            ),
+            ".ack_listener": ("GlobalAckListener",),
             ".client": (
                 "EndpointConnectionCancelledError",
                 "EndpointConnectionPolicy",
@@ -47,9 +46,7 @@ __all__ = (
                 "ProgressStreamSubscriber",
                 "WaitPolicy",
             ),
-            ".execution.config": (
-                "ExecutionTransportConfig",
-            ),
+            ".execution.config": ("ExecutionTransportConfig",),
             ".messages": (
                 "CancelRequest",
                 "CancelResponse",
@@ -111,12 +108,8 @@ __all__ = (
                 "GlobalQueueTrackerRegistry",
                 "QueueTracker",
             ),
-            ".runner": (
-                "serve_forever",
-            ),
-            ".server": (
-                "ZMQServer",
-            ),
+            ".runner": ("serve_forever",),
+            ".server": ("ZMQServer",),
             ".startup": (
                 "EndpointStartupObserver",
                 "EndpointStartupPhase",
@@ -138,9 +131,19 @@ __all__ = (
                 "OperationTimeoutError",
                 "SocketTimeoutOwner",
             ),
+            ".transfer": (
+                "LocalSharedMemoryTransferPayload",
+                "RemoteStreamTransferPayload",
+                "TransferPayload",
+                "TransferredImageItem",
+            ),
             ".transport": (
+                "AuthenticatedEndpointTarget",
+                "BridgeClientCredentials",
+                "ConnectionTimeoutFields",
                 "DataControlPortPair",
                 "DataControlPortPairAuthority",
+                "EndpointConnectionTarget",
                 "TcpDataControlPortPair",
                 "TcpDataControlPortPairAuthority",
                 "TransportEndpoint",

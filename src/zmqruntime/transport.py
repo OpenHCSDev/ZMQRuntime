@@ -8,17 +8,31 @@ from collections.abc import Collection, Iterator
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, replace
+from multiprocessing import shared_memory
 from pathlib import Path
 
 import zmq
+from python_introspect.nominal import DeclaredRecord
 
-from zmqruntime.config import TransportMode, ZMQConfig
-from zmqruntime.messages import ControlMessageType, ControlRequestHeader, PongResponse, ProcessIdentity
+from zmqruntime.config import (
+    NonBlankString,
+    PositiveInteger,
+    TcpPort,
+    TransportMode,
+    ZMQConfig,
+)
+from zmqruntime.messages import (
+    ControlMessageType,
+    ControlRequestHeader,
+    PongResponse,
+    ProcessIdentity,
+)
 from zmqruntime.startup import (
     IDLE_ENDPOINT_STARTUP_OBSERVER,
     EndpointStartupObserver,
 )
 from zmqruntime.timeouts import OperationCancellation, OperationDeadline
+from zmqruntime.transfer import TransferPayload
 
 _default_config = ZMQConfig()
 
@@ -37,7 +51,7 @@ class DataControlPortPair:
 
 
 @dataclass(frozen=True, slots=True)
-class TransportEndpoint:
+class TransportEndpoint(DeclaredRecord):
     """Nominal address authority for one ZMQ data/control endpoint pair."""
 
     host: str
@@ -55,10 +69,15 @@ class TransportEndpoint:
         """Hold this entire pair in canonical order through its transport owner."""
         with ExitStack() as locks:
             for port in sorted(self.port_pair(config).ports):
-                acquired = locks.enter_context(endpoint_startup_lock(
-                    port, self.transport_mode, config,
-                    operation_deadline=operation_deadline, cancellation=cancellation,
-                ))
+                acquired = locks.enter_context(
+                    endpoint_startup_lock(
+                        port,
+                        self.transport_mode,
+                        config,
+                        operation_deadline=operation_deadline,
+                        cancellation=cancellation,
+                    )
+                )
                 if not acquired:
                     yield False
                     return
@@ -72,7 +91,10 @@ class TransportEndpoint:
         if self.occupied_ports(config):
             raise RuntimeError("Explicit startup requires an empty data/control pair")
         if not declaration.data_control_pair_is_available(
-            self.port, self.control_port(config), self.host, config,
+            self.port,
+            self.control_port(config),
+            self.host,
+            config,
         ):
             raise RuntimeError("Execution endpoint pair is unavailable")
 
@@ -121,12 +143,21 @@ class TransportEndpoint:
                 raise RuntimeError("Endpoint pair is not reserved by this exact child")
 
     def discovery_response(
-        self, config: ZMQConfig, *, timeout_ms: int,
+        self,
+        config: ZMQConfig,
+        *,
+        timeout_ms: int,
     ) -> PongResponse | None:
         """Project a typed discovery heartbeat onto its queried address owner."""
         pong = self.ping(config, timeout_ms=timeout_ms)
-        return None if pong is None else replace(
-            pong, port=self.port, control_port=self.control_port(config),
+        return (
+            None
+            if pong is None
+            else replace(
+                pong,
+                port=self.port,
+                control_port=self.control_port(config),
+            )
         )
 
     @classmethod
@@ -147,9 +178,14 @@ class TransportEndpoint:
         servers = []
         executor = ThreadPoolExecutor(max_workers=min(len(ports), 32))
         try:
-            futures = tuple(executor.submit(
-                target.discovery_response, config, timeout_ms=timeout_ms,
-            ) for target in targets)
+            futures = tuple(
+                executor.submit(
+                    target.discovery_response,
+                    config,
+                    timeout_ms=timeout_ms,
+                )
+                for target in targets
+            )
             done, _ = wait(futures, timeout=max(timeout_ms / 1000, 0.001))
             for future in done:
                 server = future.result()
@@ -333,6 +369,25 @@ class TransportEndpoint:
             if operation_deadline is not None:
                 sleep_deadline = min(sleep_deadline, operation_deadline.expires_at)
             time.sleep(min(poll_interval, max(0.0, sleep_deadline - time.monotonic())))
+
+    def create_transfer_payload(
+        self,
+        data: object,
+        *,
+        shm_prefix: str = "zmq_",
+        unlink_on_read: bool = True,
+        force_remote_stream: bool = False,
+    ) -> tuple[TransferPayload, shared_memory.SharedMemory | None]:
+        """Create the location-appropriate ``TransferPayload`` for this endpoint."""
+
+        return self.transport_mode.declaration.create_transfer_payload(
+            data,
+            host=self.host,
+            port=self.port,
+            shm_prefix=shm_prefix,
+            unlink_on_read=unlink_on_read,
+            force_remote_stream=force_remote_stream,
+        )
 
 
 class DataControlPortPairAuthority:
@@ -617,3 +672,74 @@ def wait_for_endpoint_ready(
         startup_observer=startup_observer,
         operation_deadline=operation_deadline,
     )
+
+
+@dataclass(frozen=True, kw_only=True)
+class ConnectionTimeoutFields(DeclaredRecord):
+    """Composable Rung-5 request timeout state."""
+
+    timeout_ms: PositiveInteger = 5000
+
+    @property
+    def timeout_seconds(self) -> float:
+        return self.timeout_ms / 1000.0
+
+
+@dataclass(frozen=True)
+class EndpointConnectionTarget(ConnectionTimeoutFields):
+    """Unauthenticated endpoint route paired with bounded request timeout."""
+
+    host: NonBlankString = "localhost"
+    port: TcpPort | None = None
+    transport_mode: TransportMode | None = None
+    persistent: bool = True
+
+    def require_port(self, purpose: str = "ZMQ transport endpoint") -> int:
+        if not self.port:
+            raise ValueError(f"{purpose} requires an explicit port.")
+        return self.port
+
+    def transport_mode_value(self) -> str | None:
+        return TransportMode.optional_to_text(self.transport_mode)
+
+    def resolve_endpoint(
+        self,
+        *,
+        purpose: str = "ZMQ transport endpoint",
+    ) -> TransportEndpoint:
+        return TransportEndpoint(
+            host=self.host,
+            port=self.require_port(purpose),
+            transport_mode=resolve_transport_mode(self.transport_mode),
+        )
+
+
+@dataclass(frozen=True, kw_only=True)
+class BridgeClientCredentials(ConnectionTimeoutFields):
+    """Detached authentication and timeout policy for bridge requests."""
+
+    auth_token: NonBlankString | None = None
+    bridge_instance_id: NonBlankString | None = None
+
+
+@dataclass(frozen=True)
+class AuthenticatedEndpointTarget(EndpointConnectionTarget, BridgeClientCredentials):
+    """Rung-5 diamond composition of state-bearing route and bridge credential parents."""
+
+    def public_target(self) -> EndpointConnectionTarget:
+        """Return the credential-free ``EndpointConnectionTarget`` projection."""
+        return EndpointConnectionTarget(
+            host=self.host,
+            port=self.port,
+            transport_mode=self.transport_mode,
+            persistent=self.persistent,
+            timeout_ms=self.timeout_ms,
+        )
+
+    def client_credentials(self) -> BridgeClientCredentials:
+        """Return the detached ``BridgeClientCredentials`` projection."""
+        return BridgeClientCredentials(
+            auth_token=self.auth_token,
+            bridge_instance_id=self.bridge_instance_id,
+            timeout_ms=self.timeout_ms,
+        )

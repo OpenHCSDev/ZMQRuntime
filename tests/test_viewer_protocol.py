@@ -100,7 +100,7 @@ def test_optional_pydantic_preserves_native_defaults_instances_and_schema():
     assert adapter.validate_python({}) == ViewerNativeLayerTransform()
     native = ViewerNativeLayerTransform((1, 2), (3, 4))
     assert adapter.validate_python(native) is native
-    with pytest.raises(pydantic.ValidationError, match="unexpected keyword"):
+    with pytest.raises(pydantic.ValidationError, match="Unknown fields"):
         adapter.validate_python({"unknown": 1})
     with pytest.raises(ValueError):
         ViewerNativeLayerTransform.from_wire_mapping({})  # External wire is strict.

@@ -3,18 +3,19 @@
 from __future__ import annotations
 
 import errno
-import platform
 import json
 import os
+import platform
 import socket
 import stat
 import tempfile
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager
-from ipaddress import ip_address
-from pathlib import Path
 from dataclasses import replace
+from ipaddress import ip_address
+from multiprocessing import shared_memory
+from pathlib import Path
 from typing import BinaryIO, ClassVar
 
 import portalocker
@@ -24,6 +25,11 @@ from metaclass_registry import AutoRegisterMeta
 from zmqruntime.config import TransportMode, ZMQConfig
 from zmqruntime.messages import ProcessIdentity
 from zmqruntime.timeouts import OperationCancellation, OperationDeadline
+from zmqruntime.transfer import (
+    LocalSharedMemoryTransferPayload,
+    RemoteStreamTransferPayload,
+    TransferPayload,
+)
 from zmqruntime.transport import DataControlPortPairAuthority
 
 # Startup lock handles this process holds, by lock path. Windows locks are
@@ -117,6 +123,27 @@ class TransportDeclaration(ABC, metaclass=AutoRegisterMeta):
     @abstractmethod
     def endpoint_is_local(cls, host: str, port: int) -> bool:
         """Return whether the endpoint belongs to the local host."""
+
+    @classmethod
+    def create_transfer_payload(
+        cls,
+        data: object,
+        *,
+        host: str,
+        port: int,
+        shm_prefix: str = "zmq_",
+        unlink_on_read: bool = True,
+        force_remote_stream: bool = False,
+    ) -> tuple[TransferPayload, shared_memory.SharedMemory | None]:
+        """Select ``LocalSharedMemoryTransferPayload`` on same-kernel endpoints or
+        ``RemoteStreamTransferPayload`` across remote hosts and SSH port-forward tunnels."""
+        if not force_remote_stream and cls.endpoint_is_local(host, port):
+            return LocalSharedMemoryTransferPayload.allocate(
+                data,
+                shm_prefix=shm_prefix,
+                unlink_on_read=unlink_on_read,
+            )
+        return RemoteStreamTransferPayload.from_array(data), None
 
     @classmethod
     @abstractmethod
