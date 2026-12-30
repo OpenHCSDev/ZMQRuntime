@@ -25,17 +25,17 @@ Message Flow
 Core Components
 ~~~~~~~~~~~~~~~
 
-**ImageAck** (``zmqruntime/messages.py``)
+**ImageAck** (``src/zmqruntime/messages.py``)
   Acknowledgment payload containing ``image_id``, ``viewer_port``, ``viewer_type``,
   ``status``, and timestamp metadata.
 
-**QueueTracker** (``zmqruntime/queue_tracker.py``)
+**QueueTracker** (``src/zmqruntime/queue_tracker.py``)
   Tracks pending and processed image IDs for a single viewer.
 
-**GlobalQueueTrackerRegistry** (``zmqruntime/queue_tracker.py``)
+**GlobalQueueTrackerRegistry** (``src/zmqruntime/queue_tracker.py``)
   Singleton registry that stores ``QueueTracker`` instances by viewer port.
 
-**GlobalAckListener** (``zmqruntime/ack_listener.py``)
+**GlobalAckListener** (``src/zmqruntime/ack_listener.py``)
   Singleton PULL socket listener that routes ``ImageAck`` messages to the
   correct queue tracker.
 

@@ -83,11 +83,11 @@ See :doc:`../api/viewer_protocol` for the current protocol types and methods.
 Core Components
 ~~~~~~~~~~~~~~~
 
-**StreamingVisualizerServer** (``zmqruntime/streaming/server.py``)
+**StreamingVisualizerServer** (``src/zmqruntime/streaming/server.py``)
   ZMQ server base class that receives image batches, dispatches them to
   ``display_image`` implementations, and can emit ``ImageAck`` messages.
 
-**VisualizerProcessManager** (``zmqruntime/streaming/process_manager.py``)
+**VisualizerProcessManager** (``src/zmqruntime/streaming/process_manager.py``)
   Lifecycle manager for launching and stopping viewer subprocesses.
 
 Transport Pattern
