@@ -12,6 +12,7 @@ import os
 import uuid
 from abc import abstractmethod
 from collections.abc import Iterable
+from types import TracebackType
 from dataclasses import dataclass, field
 from multiprocessing import resource_tracker, shared_memory
 from typing import TYPE_CHECKING, Annotated, ClassVar
@@ -221,3 +222,54 @@ class TransferredImageItem(DeclaredRecord):
     def materialize_batch(cls, items: Iterable[object]) -> list[dict[str, object]]:
         """Decode and materialize a batch of ``TransferredImageItem`` wire records."""
         return [FieldCodec.decode(cls, item).materialize_item() for item in items]
+
+
+class SharedMemoryLease:
+    """RAII sender-side handle owner closing POSIX ``SharedMemory`` file descriptors cleanly."""
+
+    def __init__(
+        self,
+        handles: Iterable[shared_memory.SharedMemory] = (),
+        *,
+        unlink_on_exit: bool = False,
+    ) -> None:
+        self._handles: tuple[shared_memory.SharedMemory, ...] = tuple(handles)
+        self._unlink_on_exit = unlink_on_exit
+        self._closed = False
+
+    @property
+    def handles(self) -> tuple[shared_memory.SharedMemory, ...]:
+        return self._handles
+
+    @property
+    def segment_count(self) -> int:
+        return len(self._handles)
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
+    def close_handles(self, *, unlink: bool = False) -> None:
+        """Close held file descriptors once and optionally unlink named SHM segments."""
+        if self._closed:
+            return
+        self._closed = True
+        for shm in self._handles:
+            shm.close()
+            if unlink:
+                try:
+                    shm.unlink()
+                except FileNotFoundError:
+                    pass
+
+    def __enter__(self) -> SharedMemoryLease:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        del exc_type, exc, tb
+        self.close_handles(unlink=self._unlink_on_exit)

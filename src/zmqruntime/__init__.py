@@ -134,6 +134,7 @@ __all__ = (
             ".transfer": (
                 "LocalSharedMemoryTransferPayload",
                 "RemoteStreamTransferPayload",
+                "SharedMemoryLease",
                 "TransferPayload",
                 "TransferredImageItem",
             ),

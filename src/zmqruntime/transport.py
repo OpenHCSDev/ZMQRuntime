@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pickle
 import time
-from collections.abc import Collection, Iterator
+from collections.abc import Mapping, Collection, Iterator
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, replace
@@ -32,7 +32,7 @@ from zmqruntime.startup import (
     EndpointStartupObserver,
 )
 from zmqruntime.timeouts import OperationCancellation, OperationDeadline
-from zmqruntime.transfer import TransferPayload
+from zmqruntime.transfer import SharedMemoryLease, TransferPayload
 
 _default_config = ZMQConfig()
 
@@ -388,6 +388,34 @@ class TransportEndpoint(DeclaredRecord):
             unlink_on_read=unlink_on_read,
             force_remote_stream=force_remote_stream,
         )
+
+    def pack_transfer_channels(
+        self,
+        channels: Mapping[str, object],
+        *,
+        shm_prefix: str = "zmq_",
+        unlink_on_read: bool = True,
+        force_remote_stream: bool = False,
+        unlink_on_exit: bool = False,
+    ) -> tuple[dict[str, TransferPayload], SharedMemoryLease]:
+        """Pack named ND-array channels into ``TransferPayload`` entries with an atomic ``SharedMemoryLease``."""
+        packed: dict[str, TransferPayload] = {}
+        handles: list[shared_memory.SharedMemory] = []
+        try:
+            for name, array in channels.items():
+                payload, shm = self.create_transfer_payload(
+                    array,
+                    shm_prefix=shm_prefix,
+                    unlink_on_read=unlink_on_read,
+                    force_remote_stream=force_remote_stream,
+                )
+                packed[name] = payload
+                if shm is not None:
+                    handles.append(shm)
+        except BaseException:
+            SharedMemoryLease(handles).close_handles(unlink=True)
+            raise
+        return packed, SharedMemoryLease(handles, unlink_on_exit=unlink_on_exit)
 
 
 class DataControlPortPairAuthority:
