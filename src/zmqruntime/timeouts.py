@@ -6,8 +6,10 @@ import threading
 import time
 from dataclasses import dataclass
 from math import ceil, isfinite
+from typing import TYPE_CHECKING
 
-import zmq
+if TYPE_CHECKING:
+    import zmq
 
 
 class OperationTimeoutError(TimeoutError):
@@ -37,6 +39,7 @@ class SocketTimeoutOwner:
         immediate: bool = False,
     ) -> None:
         """Apply non-lingering send and receive bounds to ``socket``."""
+        import zmq
 
         socket.setsockopt(zmq.LINGER, 0)
         if immediate:

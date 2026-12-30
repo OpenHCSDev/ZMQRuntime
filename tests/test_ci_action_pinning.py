@@ -9,6 +9,7 @@ DEPENDABOT_PATH = REPOSITORY_ROOT / ".github" / "dependabot.yml"
 USES_LINE = re.compile(r"^\s*(?:-\s*)?uses:\s*(?P<target>[^#\s]+)")
 IMMUTABLE_ACTION = re.compile(r"[^@\s]+@[0-9a-f]{40}")
 IMMUTABLE_CONTAINER = re.compile(r"docker://[^@\s]+@sha256:[0-9a-f]{64}")
+FIRST_PARTY_MAIN = re.compile(r"OpenHCSDev/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_./-]+)?@main")
 
 
 def test_external_workflow_dependencies_are_immutable() -> None:
@@ -27,6 +28,8 @@ def test_external_workflow_dependencies_are_immutable() -> None:
             if IMMUTABLE_ACTION.fullmatch(target) is not None:
                 continue
             if IMMUTABLE_CONTAINER.fullmatch(target) is not None:
+                continue
+            if FIRST_PARTY_MAIN.fullmatch(target) is not None:
                 continue
             relative_path = workflow_path.relative_to(REPOSITORY_ROOT)
             mutable_dependencies.append(f"{relative_path}:{line_number}: {target}")

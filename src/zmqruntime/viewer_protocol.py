@@ -7,9 +7,10 @@ from dataclasses import dataclass, field, fields
 from enum import Enum
 from math import isfinite
 from numbers import Integral, Real
-from typing import Annotated, TypeAlias
+from typing import TYPE_CHECKING, Annotated, TypeAlias
 
-import zmq
+if TYPE_CHECKING:
+    import zmq
 from annotated_types import Gt, Predicate
 from python_introspect.nominal import DeclaredRecord
 from typing_extensions import Self
@@ -655,6 +656,8 @@ class ViewerAckPolicy(SocketTimeoutOwner):
         *,
         port: int,
     ) -> dict[str, ViewerWireValue]:
+        import zmq
+
         try:
             raw_payload: object = socket.recv_json()
         except zmq.Again as exc:

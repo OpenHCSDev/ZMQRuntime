@@ -18,10 +18,11 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, fields, replace
 from enum import Enum
 from pathlib import Path
-from typing import Any, ClassVar, Dict, Optional, Tuple
+from typing import TYPE_CHECKING, Any, ClassVar, Dict, Optional, Tuple
 from uuid import UUID
 
-import psutil
+if TYPE_CHECKING:
+    import psutil
 from metaclass_registry import AutoRegisterMeta
 from python_introspect import dataclass_from_mapping
 from python_introspect.jsonable import JsonValue, to_jsonable
@@ -30,6 +31,21 @@ from typing_extensions import Self
 from zmqruntime.timeouts import OperationDeadline
 
 logger = logging.getLogger(__name__)
+
+
+def _psutil():
+    if "psutil" in globals():
+        return globals()["psutil"]
+    import psutil as loaded
+
+    globals()["psutil"] = loaded
+    return loaded
+
+
+def __getattr__(name: str):
+    if name == "psutil":
+        return _psutil()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 # =============================================================================
@@ -203,12 +219,16 @@ class ProcessIdentity(WireMessage):
 
     @classmethod
     def current(cls) -> ProcessIdentity:
+        psutil = _psutil()
+
         process = psutil.Process()
         return cls(pid=process.pid, create_time=process.create_time())
 
     @classmethod
     def for_pid(cls, pid: int) -> ProcessIdentity:
         """Capture the OS creation time at the process-handle boundary."""
+        psutil = _psutil()
+
         process = psutil.Process(pid)
         return cls(pid=process.pid, create_time=process.create_time())
 
@@ -224,6 +244,7 @@ class ProcessIdentity(WireMessage):
 
     def is_alive(self) -> bool | None:
         """Return exact local liveness, or unknown when access is denied."""
+        psutil = _psutil()
 
         try:
             process = psutil.Process(self.pid)
@@ -244,6 +265,8 @@ class ProcessIdentity(WireMessage):
         Other platforms, or an unavailable task interface, use psutil's native
         discovery rather than publishing an incomplete resource observation.
         """
+        psutil = _psutil()
+
         process = psutil.Process(self.pid)
         if not self._matches_process(process):
             raise psutil.NoSuchProcess(self.pid, msg="Process incarnation changed")
@@ -265,6 +288,8 @@ class ProcessIdentity(WireMessage):
     def _linux_descendants(
         self, process: psutil.Process, *, recursive: bool
     ) -> tuple[psutil.Process, ...]:
+        ps = _psutil()
+
         children: list[psutil.Process] = []
         pending = [process]
         seen = {self.pid}
@@ -274,20 +299,20 @@ class ProcessIdentity(WireMessage):
                 identity = ProcessIdentity(parent.pid, parent.create_time())
                 if ProcessIdentity.for_pid(parent.pid) != identity:
                     continue
-                task_root = f"{psutil.PROCFS_PATH}/{parent.pid}/task"
+                task_root = f"{ps.PROCFS_PATH}/{parent.pid}/task"
                 child_pids: set[int] = set()
                 for tid in os.listdir(task_root):
                     with open(f"{task_root}/{tid}/children", encoding="ascii") as stream:
                         child_pids.update(int(pid) for pid in stream.read().split())
                 if ProcessIdentity.for_pid(parent.pid) != identity:
                     continue
-            except (psutil.NoSuchProcess, psutil.ZombieProcess):
+            except (ps.NoSuchProcess, ps.ZombieProcess):
                 continue
             for pid in sorted(child_pids):
                 if pid in seen:
                     continue
                 try:
-                    child = psutil.Process(pid)
+                    child = ps.Process(pid)
                     if (
                         child.ppid() != parent.pid
                         or child.create_time() < identity.create_time
@@ -295,7 +320,7 @@ class ProcessIdentity(WireMessage):
                         continue
                     if not child.is_running():
                         continue
-                except (psutil.NoSuchProcess, psutil.ZombieProcess):
+                except (ps.NoSuchProcess, ps.ZombieProcess):
                     continue
                 seen.add(pid)
                 children.append(child)
@@ -310,6 +335,8 @@ class ProcessIdentity(WireMessage):
         Inaccessible/exited processes supply no new work. Each sample carries
         creation time, so a reused PID cannot refresh another child's wait.
         """
+        psutil = _psutil()
+
         samples: dict[ProcessIdentity, float] = {}
         try:
             process = psutil.Process(self.pid)
@@ -345,6 +372,8 @@ class ProcessIdentity(WireMessage):
         deadline = OperationDeadline.after_milliseconds(
             max(1, int(timeout * 1000)), operation="exact process termination"
         )
+        psutil = _psutil()
+
         try:
             process = psutil.Process(self.pid)
             if not self._matches_process(process):
@@ -884,6 +913,7 @@ class ProcessResourceUsage(WireMessage):
     @classmethod
     def current(cls) -> Optional[ProcessResourceUsage]:
         """Sample the current process when resource inspection is available."""
+        psutil = _psutil()
 
         try:
             process = psutil.Process()
