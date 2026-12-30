@@ -579,3 +579,37 @@ def test_remote_service_access_retry_and_off_gil_read_process(tmp_path: Path) ->
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_pack_transfer_channels_and_shared_memory_lease_roundtrip() -> None:
+    import numpy as np
+    from zmqruntime import SharedMemoryLease, TransportEndpoint, TransportMode
+
+    local_ep = TransportEndpoint(host="127.0.0.1", port=5555, transport_mode=TransportMode.IPC)
+    channels_in = {
+        "grid_c": np.arange(24, dtype=np.float64).reshape(2, 3, 4),
+        "poses_xyz": np.ones((3, 5, 3), dtype=np.float32),
+    }
+    packed_local, lease_local = local_ep.pack_transfer_channels(
+        channels_in,
+        shm_prefix="zmq_test_",
+        unlink_on_read=True,
+    )
+    assert isinstance(lease_local, SharedMemoryLease)
+    assert lease_local.segment_count == 2
+    assert not lease_local.closed
+    with lease_local:
+        for key, expected in channels_in.items():
+            np.testing.assert_array_equal(packed_local[key].materialize_numpy(), expected)
+    assert lease_local.closed
+    lease_local.close_handles(unlink=True)  # idempotent second close
+
+    packed_remote, lease_remote = local_ep.pack_transfer_channels(
+        channels_in,
+        force_remote_stream=True,
+    )
+    assert lease_remote.segment_count == 0
+    with lease_remote:
+        for key, expected in channels_in.items():
+            np.testing.assert_array_equal(packed_remote[key].materialize_numpy(), expected)
+    assert lease_remote.closed
