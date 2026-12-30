@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import importlib
+import importlib.abc
+import subprocess
+import sys
+
 import asyncio
 import json
 import os
@@ -613,3 +618,89 @@ def test_pack_transfer_channels_and_shared_memory_lease_roundtrip() -> None:
         for key, expected in channels_in.items():
             np.testing.assert_array_equal(packed_remote[key].materialize_numpy(), expected)
     assert lease_remote.closed
+
+
+
+_ANDROID_BIONIC_BLOCKED_MODULES: frozenset[str] = frozenset(
+    {"_posixshmem", "_multiprocessing", "zmq", "psutil", "portalocker", "numpy"}
+)
+
+
+class _AndroidBionicExtensionBlocker(importlib.abc.MetaPathFinder):
+    def find_spec(
+        self,
+        fullname: str,
+        path: object = None,
+        target: object = None,
+    ) -> None:
+        del path, target
+        top = fullname.split(".")[0]
+        if fullname in _ANDROID_BIONIC_BLOCKED_MODULES or top in _ANDROID_BIONIC_BLOCKED_MODULES:
+            raise ModuleNotFoundError(f"Blocked on Android Bionic: {fullname}")
+        return None
+
+
+def _run_android_bionic_sandbox_probe() -> int:
+    for loaded in tuple(sys.modules):
+        if loaded in _ANDROID_BIONIC_BLOCKED_MODULES or loaded.split(".")[0] in _ANDROID_BIONIC_BLOCKED_MODULES:
+            del sys.modules[loaded]
+    sys.meta_path.insert(0, _AndroidBionicExtensionBlocker())
+
+    for mod_name in (
+        "zmqruntime",
+        "zmqruntime.config",
+        "zmqruntime.timeouts",
+        "zmqruntime.messages",
+        "zmqruntime.transfer",
+        "zmqruntime.transport_modes",
+        "zmqruntime.transport",
+        "zmqruntime.execution",
+        "zmqruntime.execution.config",
+        "zmqruntime.viewer_protocol",
+        "zmqruntime.remote_access",
+    ):
+        importlib.import_module(mod_name)
+
+    from arraybridge.wire_frame import ArrayWireFrame, ArrayWireHeader, ZlibArrayWireCompression
+    from zmqruntime.config import TransportMode, ZMQConfig
+    from zmqruntime.transfer import RemoteStreamTransferPayload, SharedMemoryLease
+    from zmqruntime.transport import AuthenticatedEndpointTarget, TransportEndpoint
+
+    ep = TransportEndpoint(host="127.0.0.1", port=7777, transport_mode=TransportMode.TCP)
+    assert ep.control_port(ZMQConfig()) == 8777
+    target = AuthenticatedEndpointTarget(host="100.64.0.1", port=7777, auth_token="tok")
+    assert target.public_target().host == "100.64.0.1"
+
+    hdr = ArrayWireHeader(
+        shape=(2, 3),
+        dtype="|u1",
+        itemsize=1,
+        compression=ZlibArrayWireCompression,
+    )
+    frame = ArrayWireFrame(
+        header=hdr,
+        payload=ZlibArrayWireCompression.encode_bytes(bytes(range(6))),
+    )
+    remote_payload = RemoteStreamTransferPayload.from_wire_frame(frame)
+    assert remote_payload.shape_tuple() == (2, 3)
+    assert remote_payload.dtype_str() == "|u1"
+    assert remote_payload.raw_bytes() == bytes(range(6))
+    with SharedMemoryLease() as lease:
+        assert lease.segment_count == 0
+    assert lease.closed
+    return 0
+
+
+def test_declaration_and_remote_access_modules_import_under_android_bionic_blocker() -> None:
+    """Thin-client Android Bionic environments omit _posixshmem/_multiprocessing/zmq/psutil/portalocker/numpy."""
+    proc = subprocess.run(
+        (sys.executable, "-B", __file__, "--android-bionic-probe"),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"Android sandbox import failed:\n{proc.stderr or proc.stdout}"
+
+
+if __name__ == "__main__" and "--android-bionic-probe" in sys.argv[1:]:
+    raise SystemExit(_run_android_bionic_sandbox_probe())

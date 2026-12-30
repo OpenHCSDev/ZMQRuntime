@@ -8,10 +8,8 @@ from collections.abc import Mapping, Collection, Iterator
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, replace
-from multiprocessing import shared_memory
 from pathlib import Path
-
-import zmq
+from typing import TYPE_CHECKING
 from python_introspect.nominal import DeclaredRecord
 
 from zmqruntime.config import (
@@ -33,6 +31,11 @@ from zmqruntime.startup import (
 )
 from zmqruntime.timeouts import OperationCancellation, OperationDeadline
 from zmqruntime.transfer import SharedMemoryLease, TransferPayload
+
+if TYPE_CHECKING:
+    from multiprocessing import shared_memory
+
+    import zmq
 
 _default_config = ZMQConfig()
 
@@ -616,6 +619,8 @@ def request_control_ping(
     config = config or _default_config
     control_url = get_control_url(port, transport_mode, host=host, config=config)
     deadline = OperationDeadline.after_milliseconds(timeout_ms, operation="control ping")
+
+    import zmq
 
     ctx = zmq.Context.instance()
     sock = ctx.socket(zmq.REQ)

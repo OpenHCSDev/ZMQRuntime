@@ -14,12 +14,8 @@ from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import replace
 from ipaddress import ip_address
-from multiprocessing import shared_memory
 from pathlib import Path
-from typing import BinaryIO, ClassVar
-
-import portalocker
-import zmq
+from typing import TYPE_CHECKING, BinaryIO, ClassVar
 from metaclass_registry import AutoRegisterMeta
 
 from zmqruntime.config import TransportMode, ZMQConfig
@@ -31,6 +27,11 @@ from zmqruntime.transfer import (
     TransferPayload,
 )
 from zmqruntime.transport import DataControlPortPairAuthority
+
+if TYPE_CHECKING:
+    from multiprocessing import shared_memory
+
+    import zmq
 
 # Startup lock handles this process holds, by lock path. Windows locks are
 # mandatory, so the owner record inside a held lock file is readable and
@@ -197,6 +198,7 @@ class TransportDeclaration(ABC, metaclass=AutoRegisterMeta):
         cancellation: OperationCancellation,
     ) -> Iterator[bool]:
         """Serialize startup across processes and preserve cancellation semantics."""
+        import portalocker
 
         lock_path = cls.startup_lock_path(port, config)
         lock_path.parent.mkdir(parents=True, exist_ok=True)
@@ -496,6 +498,8 @@ class IpcTransportDeclaration(TransportDeclaration):
             if not acquired:
                 raise RuntimeError("ACK bind cancelled while waiting for endpoint ownership")
             if cls.endpoint_in_use(port, host, config):
+                import zmq
+
                 raise zmq.ZMQError(zmq.EADDRINUSE)
             yield host, config
 

@@ -14,7 +14,6 @@ from abc import abstractmethod
 from collections.abc import Iterable
 from types import TracebackType
 from dataclasses import dataclass, field
-from multiprocessing import resource_tracker, shared_memory
 from typing import TYPE_CHECKING, Annotated, ClassVar
 
 from annotated_types import Ge
@@ -29,6 +28,8 @@ from python_introspect.nominal import (
 from zmqruntime.config import NonBlankString
 
 if TYPE_CHECKING:
+    from multiprocessing import shared_memory
+
     import numpy as np
     from arraybridge.wire_frame import (
         ArrayRoiSelection,
@@ -44,6 +45,8 @@ _IS_POSIX = os.name == "posix"
 def _release_non_owning_receiver(memory: shared_memory.SharedMemory) -> None:
     """Prevent POSIX resource_tracker from unlinking sender-owned shared memory on exit."""
     if _IS_POSIX:
+        from multiprocessing import resource_tracker
+
         resource_tracker.unregister(memory._name, "shared_memory")  # type: ignore[attr-defined]
 
 
@@ -59,6 +62,10 @@ class TransferPayload(TaggedUnion, affix="TransferPayload"):
     @abstractmethod
     def dtype_str(self) -> str:
         """Return array dtype descriptor string without importing NumPy."""
+
+    @abstractmethod
+    def raw_bytes(self) -> bytes:
+        """Return uncompressed C-contiguous payload bytes (NumPy-free for remote streams)."""
 
     @abstractmethod
     def materialize_numpy(self) -> np.ndarray:
@@ -94,6 +101,9 @@ class LocalSharedMemoryTransferPayload(TaggedRecordMember, TransferPayload):
     def dtype_str(self) -> str:
         return self.dtype
 
+    def raw_bytes(self) -> bytes:
+        return self.materialize_numpy().tobytes()
+
     @classmethod
     def allocate(
         cls,
@@ -103,6 +113,8 @@ class LocalSharedMemoryTransferPayload(TaggedRecordMember, TransferPayload):
         unlink_on_read: bool = True,
     ) -> tuple[LocalSharedMemoryTransferPayload, shared_memory.SharedMemory]:
         """Allocate a shared-memory block populated with ``data`` and return ``(payload, shm)``."""
+        from multiprocessing import shared_memory
+
         import numpy as np
 
         np_data = np.ascontiguousarray(np.asarray(data))
@@ -124,6 +136,8 @@ class LocalSharedMemoryTransferPayload(TaggedRecordMember, TransferPayload):
 
     def materialize_numpy(self) -> np.ndarray:
         """Attach to shared memory, copy into a writable array, and close/unlink cleanly."""
+        from multiprocessing import shared_memory
+
         import numpy as np
 
         memory = shared_memory.SharedMemory(name=self.shm_name)
@@ -165,6 +179,11 @@ class RemoteStreamTransferPayload(TaggedRecordMember, TransferPayload):
 
     def dtype_str(self) -> str:
         return self._header_summary().dtype
+
+    def raw_bytes(self) -> bytes:
+        """Decompress payload bytes in pure Python without importing NumPy."""
+        frame = self.to_wire_frame()
+        return frame.header.compression.decode_bytes(frame.payload, frame.header.expected_nbytes)
 
     @classmethod
     def from_wire_frame(cls, frame: ArrayWireFrame) -> RemoteStreamTransferPayload:

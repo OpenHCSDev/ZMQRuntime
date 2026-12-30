@@ -8,8 +8,10 @@ import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
+from typing import TYPE_CHECKING
 
-import zmq
+if TYPE_CHECKING:
+    import zmq
 
 from zmqruntime.execution.responses import (
     WireResponse,
@@ -177,6 +179,8 @@ class ProgressStreamSubscriber:
             return terminal()
 
     def _listen_loop(self) -> None:
+        import zmq
+
         logger.info("Progress listener loop started")
         message_count = 0
         try:
