@@ -640,10 +640,28 @@ class _AndroidBionicExtensionBlocker(importlib.abc.MetaPathFinder):
         return None
 
 
+
+
+def _raise_unpicklable_http_error() -> None:
+    import email.message
+    import urllib.error
+
+    raise urllib.error.HTTPError(
+        "https://100.64.0.1:8777/rpc",
+        503,
+        "Service Unavailable",
+        email.message.Message(),
+        None,
+    )
+
+
 def _run_android_bionic_sandbox_probe() -> int:
     for loaded in tuple(sys.modules):
         if loaded in _ANDROID_BIONIC_BLOCKED_MODULES or loaded.split(".")[0] in _ANDROID_BIONIC_BLOCKED_MODULES:
             del sys.modules[loaded]
+    for _pre in tuple(sys.modules):
+        if _pre in _ANDROID_BIONIC_BLOCKED_MODULES or _pre.split(".")[0] in _ANDROID_BIONIC_BLOCKED_MODULES:
+            sys.modules.pop(_pre, None)
     sys.meta_path.insert(0, _AndroidBionicExtensionBlocker())
 
     for mod_name in (
@@ -658,6 +676,13 @@ def _run_android_bionic_sandbox_probe() -> int:
         "zmqruntime.execution.config",
         "zmqruntime.viewer_protocol",
         "zmqruntime.remote_access",
+        "zmqruntime.remote_access.profiles",
+        "zmqruntime.remote_access.discovery",
+        "zmqruntime.remote_access.observation_wire",
+        "zmqruntime.remote_access.observation_service",
+        "zmqruntime.remote_access.dispatch",
+        "zmqruntime.remote_access.worker_pool",
+        "zmqruntime.remote_access.process",
     ):
         importlib.import_module(mod_name)
 
@@ -688,6 +713,51 @@ def _run_android_bionic_sandbox_probe() -> int:
     with SharedMemoryLease() as lease:
         assert lease.segment_count == 0
     assert lease.closed
+
+    from zmqruntime.remote_access.observation_service import (
+        ObserveViewsRequest,
+        RevisionObservedResult,
+        ServiceEnd,
+        ViewerEnd,
+    )
+    import os
+    import socket
+    from zmqruntime.remote_access.worker_pool import ForkedWorkerStart, WorkerStart
+
+    s_a, s_b = socket.socketpair()
+    with ViewerEnd(s_a.detach()) as v_end, ServiceEnd(s_b.detach()) as svc_end:
+        assert not v_end.poll(0.0)
+        v_end.send(ObserveViewsRequest(views=("android_view",)))
+        assert svc_end.poll(0.5)
+        req = svc_end.recv()
+        assert isinstance(req, ObserveViewsRequest)
+        assert req.views == ("android_view",)
+
+    if hasattr(os, "fork") and hasattr(socket, "send_fds"):
+        selected = WorkerStart.for_platform()
+        assert isinstance(selected, ForkedWorkerStart)
+        selected.prepare()
+        workers = selected.workers(2)
+        try:
+            pkt = ServiceEnd.encode(RevisionObservedResult("android_view", 7, {"ok": True}))
+            decoded = workers.submit(ViewerEnd.decode, pkt).result(timeout=5.0)
+            assert isinstance(decoded, RevisionObservedResult)
+            assert decoded == RevisionObservedResult("android_view", 7, {"ok": True})
+            try:
+                workers.submit(_raise_unpicklable_http_error).result(timeout=5.0)
+                raise AssertionError("Expected carried OSError from HTTPError")
+            except OSError as carried_err:
+                assert "HTTPError" in str(carried_err) and "503" in str(carried_err)
+        finally:
+            workers.shutdown(wait=True)
+            if ForkedTemplate_pool := getattr(
+                importlib.import_module("zmqruntime.remote_access.worker_pool").ForkedTemplate,
+                "_pool",
+                [],
+            ):
+                for tmpl in list(ForkedTemplate_pool):
+                    tmpl.close()
+                ForkedTemplate_pool.clear()
     return 0
 
 

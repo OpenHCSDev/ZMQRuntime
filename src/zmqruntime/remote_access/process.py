@@ -3,14 +3,14 @@
 ``RemoteReadProcess`` reserves 1 dedicated worker slot for ``ProcessViewerEnd``
 push-observation record decoding (`BoundedSemaphore(max_workers - 1)`), ensuring
 slow WAN reads never stall incoming live observation frames under the UI's GIL.
+Uses ``WorkerStart.for_platform`` so desktop uses ``SpawnedWorkers`` and Android
+Bionic uses ``ForkedWorkers`` over ``ForkedTemplate`` with zero ``_multiprocessing``.
 """
 
 from __future__ import annotations
 
-import multiprocessing
 from collections.abc import Callable
-from concurrent.futures import Future, ProcessPoolExecutor
-from dataclasses import dataclass
+from concurrent.futures import Future
 from functools import cached_property
 from threading import BoundedSemaphore, Lock
 from typing import ClassVar, TypeVar
@@ -26,11 +26,19 @@ from zmqruntime.remote_access.dispatch import (
     ServiceRequest,
     ServiceResultRecord,
 )
-from zmqruntime.remote_access.observation_wire import EncodedConnection, RelayConnection
+from zmqruntime.remote_access.observation_wire import EncodedConnection, RecordConnection
 from zmqruntime.remote_access.profiles import UiConnectionProfile
+from zmqruntime.remote_access.worker_pool import (
+    DEFAULT_WORKER_START,
+    BoundWorkerInitializer,
+    HelperWorkers,
+    WorkerStart,
+)
 
 _ResultT = TypeVar("_ResultT", bound=ServiceResultRecord)
 _T = TypeVar("_T")
+_SendT = TypeVar("_SendT")
+_RecvT = TypeVar("_RecvT")
 
 _WORKER_ACCESS_SLOT: list[RemoteServiceAccess] = []
 
@@ -62,19 +70,18 @@ class RemoteReadProcess:
         *,
         max_workers: int = 4,
         start_method: str = "spawn",
+        worker_start: WorkerStart = DEFAULT_WORKER_START,
     ) -> None:
         if max_workers < 2:
             raise ValueError(
                 "RemoteReadProcess requires max_workers >= 2 to reserve a push-decode slot."
             )
         profile_wire = FieldCodec.encode_record(profile.as_connection_profile())
-        mp_ctx = multiprocessing.get_context(start_method)
+        resolved_start = worker_start.bind_start_method(start_method)
         self.max_workers = max_workers
-        self.workers = ProcessPoolExecutor(
-            max_workers=max_workers,
-            mp_context=mp_ctx,
-            initializer=_initialize_remote_worker,
-            initargs=(profile_wire,),
+        self.workers: HelperWorkers = resolved_start.workers(
+            max_workers,
+            BoundWorkerInitializer(_initialize_remote_worker, (profile_wire,)),
         )
         self._read_slots = BoundedSemaphore(max_workers - 1)
 
@@ -98,27 +105,26 @@ class RemoteReadProcess:
         self.workers.shutdown(wait=True)
 
 
-class ProcessViewerEnd(RelayConnection):
+class ProcessViewerEnd(RecordConnection[_SendT, _RecvT]):
     """Client-side observation pipe decoding nominal packets inside ``RemoteReadProcess``."""
 
     def __init__(
         self,
         handle: int,
         process: RemoteReadProcess,
-        codec: type[EncodedConnection],
+        codec: type[EncodedConnection[_SendT, _RecvT]],
     ) -> None:
         super().__init__(handle)
         self.process = process
         self.codec = codec
 
-    def send(self, obj: object) -> None:
-        self.send_bytes(self.codec.encode(obj))
+    def encode_packet(self, obj: _SendT) -> bytes:
+        return self.codec.encode(obj)
 
-    def recv(self) -> object:
-        return self.process.decode(self.codec.decode, self.recv_bytes())
+    def decode_packet(self, packet: bytes) -> _RecvT:
+        return self.process.decode(self.codec.decode, packet)
 
 
-@dataclass(frozen=True)
 class ProcessRemoteServiceAccess(DispatchedServiceAccess, RemoteServiceAccess):
     """Off-GIL ``RemoteServiceAccess`` dispatching reads to ``RemoteReadProcess`` by MRO."""
 
@@ -127,12 +133,9 @@ class ProcessRemoteServiceAccess(DispatchedServiceAccess, RemoteServiceAccess):
     _creation_lock: ClassVar[Lock] = Lock()
 
     @classmethod
-    def from_profile(cls, profile: UiConnectionProfile) -> ProcessRemoteServiceAccess:
-        return cls(
-            endpoint=profile.endpoint,
-            credential=profile.credential,
-            route=profile.route,
-        )
+    def prepare_platform_workers(cls) -> None:
+        """Pre-fork the quiet worker template on platforms without named semaphores."""
+        WorkerStart.for_platform(cls.start_method).prepare()
 
     @property
     def read_process(self) -> RemoteReadProcess:
@@ -159,7 +162,7 @@ class ProcessRemoteServiceAccess(DispatchedServiceAccess, RemoteServiceAccess):
     def call_in_place(self, request: ServiceRequest[_ResultT]) -> _ResultT:
         return RemoteServiceAccess.call(self, request)
 
-    def viewer_end(self, handle: int, codec: type[EncodedConnection]) -> ProcessViewerEnd:
+    def viewer_end(self, handle: int, codec: type[EncodedConnection[_SendT, _RecvT]]) -> ProcessViewerEnd[_SendT, _RecvT]:
         return ProcessViewerEnd(handle, self.read_process, codec)
 
     def close(self) -> None:

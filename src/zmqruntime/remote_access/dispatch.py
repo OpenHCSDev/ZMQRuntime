@@ -23,7 +23,6 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from functools import cached_property
-from multiprocessing.connection import Connection
 from typing import Annotated, ClassVar, Generic, Literal, TypeVar, get_args
 
 from metaclass_registry.declared_family import DeclaredFamily
@@ -38,6 +37,8 @@ from python_introspect.nominal import (
 )
 
 from zmqruntime.remote_access.observation_service import (
+    ObservationRequest,
+    ObservationServiceResult,
     ConcurrentObservationRead,
     ObservationPeer,
     ObservationProcess,
@@ -51,6 +52,7 @@ from zmqruntime.remote_access.observation_wire import (
     WEBSOCKET_MAX_MESSAGE_BYTES,
     AiohttpWebSocketChannel,
     EncodedConnection,
+    RecordConnection,
     ObservationRetired,
     RelayConnection,
     RelayEnding,
@@ -66,6 +68,9 @@ from zmqruntime.remote_access.profiles import (
 )
 
 _ResultT = TypeVar("_ResultT", bound="ServiceResultRecord")
+_SendT = TypeVar("_SendT")
+_RecvT = TypeVar("_RecvT")
+_RemoteAccessT = TypeVar("_RemoteAccessT", bound="RemoteServiceAccess")
 _CoroT = TypeVar("_CoroT")
 
 
@@ -445,7 +450,7 @@ class RemoteObservationPeer(ObservationPeer):
     def __init__(
         self,
         access: RemoteServiceAccess,
-        codec: type[EncodedConnection],
+        codec: type[EncodedConnection[ObservationRequest, ObservationServiceResult]],
         *,
         observe_path: str = DEFAULT_OBSERVE_PATH,
     ) -> None:
@@ -474,7 +479,7 @@ class RemoteObservationPeer(ObservationPeer):
                 self.loop.run_until_complete(self.loop.shutdown_default_executor())
                 self.loop.close()
 
-    async def _carry(self, local: Connection, access: RemoteServiceAccess) -> None:
+    async def _carry(self, local: RelayConnection, access: RemoteServiceAccess) -> None:
         try:
             async with access.open_websocket_channel(self._observe_path) as remote_ws:
                 self.ending = await relay_frames(local, remote_ws)
@@ -513,14 +518,14 @@ class RemoteServiceAccess(UiConnectionProfile, ServiceAccess, ObservationSource)
     observe_path: ClassVar[str] = DEFAULT_OBSERVE_PATH
 
     @classmethod
-    def from_profile(cls, profile: UiConnectionProfile) -> RemoteServiceAccess:
+    def from_profile(cls: type[_RemoteAccessT], profile: UiConnectionProfile) -> _RemoteAccessT:
         return cls(
             endpoint=profile.endpoint,
             credential=profile.credential,
             route=profile.route,
         )
 
-    def viewer_end(self, handle: int, codec: type[EncodedConnection]) -> Connection:
+    def viewer_end(self, handle: int, codec: type[EncodedConnection[_SendT, _RecvT]]) -> RecordConnection[_SendT, _RecvT]:
         return codec(handle)
 
     @cached_property
@@ -546,7 +551,7 @@ class RemoteServiceAccess(UiConnectionProfile, ServiceAccess, ObservationSource)
             "Accept-Encoding": "gzip",
         }
 
-    def observation_peer(self, codec: type[EncodedConnection]) -> RemoteObservationPeer:
+    def observation_peer(self, codec: type[EncodedConnection[ObservationRequest, ObservationServiceResult]]) -> RemoteObservationPeer:
         return RemoteObservationPeer(self, codec, observe_path=self.observe_path)
 
     @asynccontextmanager
