@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import itertools
 import math
-import multiprocessing
 import os
 import signal
 import socket
@@ -22,10 +21,8 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import AsyncExitStack, ExitStack, aclosing
 from dataclasses import dataclass, field, replace
 from functools import partial
-from multiprocessing.connection import Connection
-from multiprocessing.process import BaseProcess
 from types import MappingProxyType
-from typing import ClassVar, Generic, TypeVar
+from typing import TYPE_CHECKING, ClassVar, Generic, TypeVar
 
 from metaclass_registry.declared_family import DeclaredFamily
 from metaclass_registry.mro_dispatch import MroDispatch, handles
@@ -39,6 +36,7 @@ from python_introspect.nominal import (
 
 from zmqruntime.remote_access.observation_wire import (
     EncodedConnection,
+    RecordConnection,
     RelayConnection,
     RelayEnding,
 )
@@ -158,7 +156,7 @@ class ObservationSource(ABC):
     """Endpoint or local backend capable of opening an ``ObservationPeer``."""
 
     @abstractmethod
-    def observation_peer(self, codec: type[EncodedConnection]) -> ObservationPeer:
+    def observation_peer(self, codec: type[EncodedConnection[ObservationRequest, ObservationServiceResult]]) -> ObservationPeer:
         """Start and return the ``ObservationPeer`` using ``codec`` for client-side framing."""
 
 
@@ -195,7 +193,7 @@ class ConnectionBroken(ObserverEnd):
 class ObservationPeer(ABC):
     """Local child process or remote WebSocket relay serving an ``ObservationProcess``."""
 
-    connection: Connection
+    connection: RecordConnection[ObservationRequest, ObservationServiceResult]
 
     @abstractmethod
     def join(self) -> None:
@@ -950,18 +948,28 @@ class PendingTimerAdoption(ScheduledAdoption):
         return self
 
 
-class ServiceEnd(EncodedConnection):
+class ServiceEnd(EncodedConnection[ObservationServiceResult, ObservationRequest]):
     """Service-side pipe framing: ``ObservationServiceResult`` out, ``ObservationRequest`` in."""
 
-    sends = ObservationServiceResult
-    receives = ObservationRequest
+    @classmethod
+    def sends_type(cls) -> type[ObservationServiceResult]:
+        return ObservationServiceResult
+
+    @classmethod
+    def receives_type(cls) -> type[ObservationRequest]:
+        return ObservationRequest
 
 
-class ViewerEnd(EncodedConnection):
+class ViewerEnd(EncodedConnection[ObservationRequest, ObservationServiceResult]):
     """Client-side pipe framing: ``ObservationRequest`` out, ``ObservationServiceResult`` in."""
 
-    sends = ObservationRequest
-    receives = ObservationServiceResult
+    @classmethod
+    def sends_type(cls) -> type[ObservationRequest]:
+        return ObservationRequest
+
+    @classmethod
+    def receives_type(cls) -> type[ObservationServiceResult]:
+        return ObservationServiceResult
 
 
 class ObservationService(MroDispatch):
@@ -970,7 +978,7 @@ class ObservationService(MroDispatch):
     observe_gap: ClassVar[float] = 0.05
     busy_retry_seconds: ClassVar[float] = 0.05
 
-    def __init__(self, backend: ObservationBackend, connection: RelayConnection) -> None:
+    def __init__(self, backend: ObservationBackend, connection: RecordConnection[ObservationServiceResult, ObservationRequest]) -> None:
         self.backend = backend
         self.connection = connection
         RelayConnection.configure_socket(connection.fileno())
@@ -1245,7 +1253,7 @@ class ObservationService(MroDispatch):
 
 def serve_observation_connection(
     backend_factory: Callable[[], ObservationBackend],
-    connection: RelayConnection,
+    connection: RecordConnection[ObservationServiceResult, ObservationRequest],
 ) -> None:
     """Entrypoint running ``ObservationService`` over ``connection`` with clean traceback report."""
     try:
@@ -1261,21 +1269,11 @@ def serve_observation_connection(
         connection.close()
 
 
-def _serve_spawned_pipe(
-    backend_factory: Callable[[], ObservationBackend],
-    raw_connection: Connection,
-) -> None:
-    """Adopt a spawned ``Connection`` into ``ServiceEnd`` nominal framing inside the child."""
-    detached_fd = os.dup(raw_connection.fileno())
-    raw_connection.close()
-    serve_observation_connection(backend_factory, ServiceEnd(detached_fd))
-
-
 def serve_encoded_socket(
     backend_factory: Callable[[], ObservationBackend],
     service_socket: socket.socket,
 ) -> None:
-    """Serve a remote viewer over a detached OS socket using ``ServiceEnd`` nominal framing."""
+    """Serve a viewer over an OS socket using ``ServiceEnd`` nominal framing."""
     serve_observation_connection(backend_factory, ServiceEnd(service_socket.detach()))
 
 
@@ -1286,18 +1284,19 @@ class LocalObservationPeer(ObservationPeer):
         self,
         backend_factory: Callable[[], ObservationBackend],
         *,
-        codec: type[EncodedConnection] = ViewerEnd,
+        codec: type[EncodedConnection[ObservationRequest, ObservationServiceResult]] = ViewerEnd,
     ) -> None:
+        import multiprocessing
+
         ctx = multiprocessing.get_context("spawn")
         parent_sock, child_sock = socket.socketpair()
         self.connection = codec(parent_sock.detach())
-        raw_child_conn = Connection(child_sock.detach())
         with ExitStack() as stack:
             stack.enter_context(self.connection)
-            with raw_child_conn:
+            with child_sock:
                 self.process = ctx.Process(
-                    target=_serve_spawned_pipe,
-                    args=(backend_factory, raw_child_conn),
+                    target=serve_encoded_socket,
+                    args=(backend_factory, child_sock),
                     daemon=False,
                     name="zmqruntime-observation",
                 )
@@ -1352,7 +1351,7 @@ class ObservationProcess:
         self,
         source: ObservationSource,
         *,
-        codec: type[EncodedConnection] = ViewerEnd,
+        codec: type[EncodedConnection[ObservationRequest, ObservationServiceResult]] = ViewerEnd,
     ) -> None:
         self._resources = ExitStack()
         self._worker = ThreadPoolExecutor(
@@ -1518,3 +1517,6 @@ class ObservationProcess:
             failed(self.ended(ConnectionClosed()))
         except ObserverDiedError as error:
             failed(error)
+
+if TYPE_CHECKING:
+    from multiprocessing.process import BaseProcess
