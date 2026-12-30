@@ -56,6 +56,10 @@ class HelperWorkers(ABC):
     def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
         """Stop accepting calls and retire worker processes."""
 
+    @abstractmethod
+    def terminate_workers(self) -> None:
+        """Immediately terminate running worker processes mid-call."""
+
 
 class WorkerInitializer(ABC):
     """Nominal worker-process startup hook avoiding nullable callable pairs."""
@@ -191,6 +195,16 @@ class SpawnedWorkers(HelperWorkers):
 
     def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:
         self._executor.shutdown(wait=wait, cancel_futures=cancel_futures)
+
+    def terminate_workers(self) -> None:
+        terminate = getattr(self._executor, "terminate_workers", None)
+        if callable(terminate):
+            terminate()
+            return
+        processes = getattr(self._executor, "_processes", None)
+        if isinstance(processes, dict):
+            for proc in tuple(processes.values()):
+                proc.terminate()
 
 
 class LostHelperWorkerError(ConnectionError):
@@ -481,6 +495,13 @@ class ForkedWorkers(HelperWorkers):
         for worker in idle:
             worker.close()
         self._dispatch.shutdown(wait=wait, cancel_futures=cancel_futures)
+
+    def terminate_workers(self) -> None:
+        with self._lock:
+            self._closed = True
+            workers, self._idle = [*self._idle, *self._busy], []
+        for worker in workers:
+            worker.kill()
 
 
 def _has_named_semaphores() -> bool:
