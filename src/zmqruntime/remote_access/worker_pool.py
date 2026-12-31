@@ -197,14 +197,11 @@ class SpawnedWorkers(HelperWorkers):
         self._executor.shutdown(wait=wait, cancel_futures=cancel_futures)
 
     def terminate_workers(self) -> None:
-        terminate = getattr(self._executor, "terminate_workers", None)
-        if callable(terminate):
-            terminate()
+        if sys.version_info >= (3, 14):
+            self._executor.terminate_workers()
             return
-        processes = getattr(self._executor, "_processes", None)
-        if isinstance(processes, dict):
-            for proc in tuple(processes.values()):
-                proc.terminate()
+        for proc in tuple((self._executor._processes or {}).values()):
+            proc.terminate()
 
 
 class LostHelperWorkerError(ConnectionError):
