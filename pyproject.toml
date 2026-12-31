@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "zmqruntime"
-version = "0.8.1"
+version = "0.8.2"
 description = "Dual-channel ZeroMQ client/server framework with location-transparent remote service and push observation infrastructure"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -30,18 +30,18 @@ classifiers = [
 
 dependencies = [
     "annotated-types>=0.7.0",
-    "metaclass-registry>=0.5.6",
+    "metaclass-registry>=0.5.8",
     "portalocker>=2.8.2",
     "pyzmq>=22.0",
     "psutil>=5.9",
-    "python-introspect>=0.5.3",
+    "python-introspect>=0.5.4",
     "typing-extensions>=4.14.0",
 ]
 
 [project.optional-dependencies]
 array = [
     "numpy>=1.24",
-    "arraybridge>=0.5.4",
+    "arraybridge>=0.5.5",
 ]
 remote = [
     "aiohttp>=3.9",
@@ -57,7 +57,7 @@ dev = [
     "black>=23.0",
     "ruff>=0.1.0",
     "numpy>=1.24",
-    "arraybridge>=0.5.4",
+    "arraybridge>=0.5.5",
     "aiohttp>=3.9",
     "pydantic>=2.0",
 ]

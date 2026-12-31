@@ -6,6 +6,7 @@ import importlib
 import importlib.abc
 import subprocess
 import sys
+import time
 
 import asyncio
 import json
@@ -774,3 +775,38 @@ def test_declaration_and_remote_access_modules_import_under_android_bionic_block
 
 if __name__ == "__main__" and "--android-bionic-probe" in sys.argv[1:]:
     raise SystemExit(_run_android_bionic_sandbox_probe())
+
+
+def _sleep_forever(marker_path: str) -> None:
+    Path(marker_path).write_text("started", encoding="utf-8")
+    time.sleep(30.0)
+
+
+def test_worker_pools_terminate_workers_mid_call(tmp_path: Path) -> None:
+    from zmqruntime.remote_access import ForkedWorkers, LostHelperWorkerError, SpawnedWorkers
+
+    marker = tmp_path / "forked.started"
+    forked = ForkedWorkers(1)
+    forked.start()
+    fut = forked.submit(_sleep_forever, str(marker))
+    deadline = time.monotonic() + 5.0
+    while not marker.exists() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert marker.exists()
+    forked.terminate_workers()
+    with pytest.raises(LostHelperWorkerError):
+        fut.result(timeout=5.0)
+    forked.shutdown(wait=True)
+
+    spawn_marker = tmp_path / "spawned.started"
+    spawned = SpawnedWorkers(1)
+    spawned.start()
+    sfut = spawned.submit(_sleep_forever, str(spawn_marker))
+    deadline = time.monotonic() + 10.0
+    while not spawn_marker.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert spawn_marker.exists()
+    spawned.terminate_workers()
+    with pytest.raises(Exception):
+        sfut.result(timeout=5.0)
+    spawned.shutdown(wait=False, cancel_futures=True)
