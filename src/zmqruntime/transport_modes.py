@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 _HELD_STARTUP_LOCKS: dict[Path, BinaryIO] = {}
 
 
-class TransportDeclaration(ABC, metaclass=AutoRegisterMeta):
+class Transport(ABC, metaclass=AutoRegisterMeta):
     """Complete behavior owned by one transport implementation."""
 
     __registry_key__ = "mode"
@@ -320,7 +320,7 @@ class TransportDeclaration(ABC, metaclass=AutoRegisterMeta):
         """
 
 
-class TcpTransportDeclaration(TransportDeclaration):
+class TcpTransport(Transport):
     """Complete TCP endpoint semantics."""
 
     mode = TransportMode.TCP
@@ -475,7 +475,7 @@ class TcpTransportDeclaration(TransportDeclaration):
         yield replace(config, default_port=pair.data_port)
 
 
-class IpcTransportDeclaration(TransportDeclaration):
+class IpcTransport(Transport):
     """Complete IPC endpoint semantics."""
 
     mode = TransportMode.IPC
