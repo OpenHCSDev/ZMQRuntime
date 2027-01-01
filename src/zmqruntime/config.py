@@ -11,7 +11,7 @@ from annotated_types import Ge, Gt, Le, MinLen, Predicate
 from python_introspect import validate_annotated_dataclass
 
 if TYPE_CHECKING:
-    from zmqruntime.transport_modes import TransportDeclaration
+    from zmqruntime.transport_modes import Transport
 
 
 class TransportMode(Enum):
@@ -21,12 +21,12 @@ class TransportMode(Enum):
     IPC = "ipc"
 
     @property
-    def declaration(self) -> type[TransportDeclaration]:
+    def declaration(self) -> type[Transport]:
         """Resolve this identity through the declaration registry."""
 
-        from zmqruntime.transport_modes import TransportDeclaration
+        from zmqruntime.transport_modes import Transport
 
-        return TransportDeclaration.__registry__[self]
+        return Transport.__registry__[self]
 
     @classmethod
     def default(cls) -> TransportMode:
